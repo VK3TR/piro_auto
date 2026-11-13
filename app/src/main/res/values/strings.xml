@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PiRO Auto</string>
+    <string name="not_connected">Not connected</string>
+    <string name="browse_bands">Bands</string>
+    <string name="browse_saved">Saved frequencies</string>
+    <string name="browse_recent">Recent</string>
+    <string name="browse_tune">Tune</string>
+</resources>
