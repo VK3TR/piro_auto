@@ -2,6 +2,8 @@ package com.vk3tr.piroauto.net
 
 import com.vk3tr.piroauto.protocol.Messages
 import com.vk3tr.piroauto.protocol.ServerMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -10,15 +12,19 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+/** A request the server answered with an error; [message] is meant for the operator. */
+class PiroRequestException(message: String) : Exception(message)
+
 /**
- * The WebSocket to a PiRO server (docs/protocol-spec.md, "Transport").
+ * One WebSocket to a PiRO server (docs/protocol-spec.md, "Transport" and
+ * "Message envelope").
  *
  * OkHttp sends no Origin header, which is what PiRO's origin check expects
- * from a native client. Phase 1 adds reconnect with backoff, request
- * timeouts, the token, and compatibility mode for servers without the
- * proposed extensions.
+ * from a native client, and answers the server's pings by itself.
+ * Listener callbacks arrive on OkHttp's thread.
  */
 class PiroLink(
     private val client: OkHttpClient,
@@ -26,12 +32,13 @@ class PiroLink(
 ) {
     interface Listener {
         fun onOpen()
-        fun onMessage(message: ServerMessage)
+        fun onEvent(event: ServerMessage.Event)
         fun onBinary(frame: ByteArray)
         fun onClosed(reason: String)
     }
 
     private val nextId = AtomicLong(1)
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
 
     @Volatile
     private var socket: WebSocket? = null
@@ -45,34 +52,65 @@ class PiroLink(
         socket = client.newWebSocket(request, SocketListener())
     }
 
-    /** Sends a request and returns its id, to match the result against. */
-    fun request(type: String, params: Map<String, JsonElement> = emptyMap()): String {
+    /**
+     * Sends a request and waits for its result's `data`. Throws
+     * [PiroRequestException] on an error reply, and a timeout or
+     * cancellation exception if no reply comes within [timeoutMs].
+     */
+    suspend fun call(type: String, params: Map<String, JsonElement> = emptyMap(), timeoutMs: Long = 5_000): JsonElement {
         val id = nextId.getAndIncrement().toString()
-        socket?.send(Messages.request(id, type, params))
-        return id
+        val reply = CompletableDeferred<JsonElement>()
+        pending[id] = reply
+        try {
+            val sent = socket?.send(Messages.request(id, type, params)) ?: false
+            if (!sent) throw PiroRequestException("Not connected")
+            return withTimeout(timeoutMs) { reply.await() }
+        } finally {
+            pending.remove(id)
+        }
     }
 
-    /** Sends a tagged binary frame, such as a 0x07 Opus mic packet. */
+    /** Sends a tagged binary frame. */
     fun sendBinary(frame: ByteArray): Boolean = socket?.send(frame.toByteString()) ?: false
 
     fun close() {
         socket?.close(NORMAL_CLOSURE, null)
         socket = null
+        failPending("Disconnected")
+    }
+
+    private fun failPending(reason: String) {
+        pending.values.forEach { it.completeExceptionally(PiroRequestException(reason)) }
+        pending.clear()
     }
 
     private inner class SocketListener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen()
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            Messages.parse(text)?.let(listener::onMessage)
+            when (val msg = Messages.parse(text)) {
+                is ServerMessage.Result -> pending[msg.id]?.complete(msg.data)
+                is ServerMessage.Error -> msg.id?.let { pending[it] }?.completeExceptionally(PiroRequestException(msg.message))
+                is ServerMessage.Event -> listener.onEvent(msg)
+                null -> Unit
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) = listener.onBinary(bytes.toByteArray())
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.onClosed(reason)
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(NORMAL_CLOSURE, null)
+        }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-            listener.onClosed(t.message ?: t.javaClass.simpleName)
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            failPending("Connection closed")
+            if (socket === webSocket) listener.onClosed(reason.ifEmpty { "closed ($code)" })
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            failPending("Connection failed")
+            if (socket === webSocket) listener.onClosed(t.message ?: t.javaClass.simpleName)
+        }
     }
 
     private companion object {

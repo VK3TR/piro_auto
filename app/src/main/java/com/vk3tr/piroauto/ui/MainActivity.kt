@@ -1,53 +1,176 @@
 package com.vk3tr.piroauto.ui
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.vk3tr.piroauto.R
+import androidx.compose.ui.unit.sp
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.vk3tr.piroauto.PiroAutoApp
+import com.vk3tr.piroauto.media.PiroMediaService
+import com.vk3tr.piroauto.protocol.Display
+import com.vk3tr.piroauto.radio.Connection
 
 /**
- * The phone screen (docs/phase1-plan.md, "Phone screen"). Phase 1 fills in
- * the status view, settings and the RF waterfall; this is a placeholder.
+ * The phone screen for the test build: server address, connection and
+ * radio status, audio statistics, test tuning buttons and the control log.
+ * The status view and RF waterfall of phase 1 come later.
  */
 class MainActivity : ComponentActivity() {
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as PiroAutoApp
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    StatusScreen()
+                    TestScreen(app, onShare = ::shareLog)
                 }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Binding a controller starts the media service, which owns playback
+        // and its notification, exactly as Android Auto does.
+        val token = SessionToken(this, ComponentName(this, PiroMediaService::class.java))
+        controllerFuture = MediaController.Builder(this, token).buildAsync()
+    }
+
+    override fun onStop() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        super.onStop()
+    }
+
+    private fun shareLog() {
+        val app = application as PiroAutoApp
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "PiRO Auto control log")
+            putExtra(Intent.EXTRA_TEXT, app.log.export())
+        }
+        startActivity(Intent.createChooser(send, "Share the control log"))
+    }
+}
+
+@Composable
+private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
+    val radio = app.radio
+    val state by radio.state.collectAsState()
+    val connection by radio.connection.collectAsState()
+    val audio by radio.audioStats.collectAsState()
+    val muted by radio.muted.collectAsState()
+    val lines by app.log.lines.collectAsState()
+    var url by remember { mutableStateOf(app.settings.serverUrl.ifEmpty { "ws://" }) }
+
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    Column(modifier = Modifier.safeDrawingPadding().padding(16.dp)) {
+        Text("PiRO Auto test build", style = MaterialTheme.typography.titleLarge)
+        Text("Receive only. PTT is not in this build.", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("PiRO address, e.g. ws://192.168.1.20:8080/") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            Button(onClick = { radio.connect(url) }) { Text("Connect") }
+            OutlinedButton(onClick = { radio.disconnect() }) { Text("Disconnect") }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(connectionText(connection), style = MaterialTheme.typography.bodyMedium)
+        if (connection is Connection.Connected) {
+            Text(Display.title(state), style = MaterialTheme.typography.headlineSmall)
+            val meter = state.smeterRaw?.let { "${Display.smeter(it)} (raw $it)" } ?: "S-meter: -"
+            Text("$meter · PiRO build ${state.appVersion ?: "?"} · ${state.clients} client(s)" + if (muted) " · muted" else "")
+            if (state.transmitting) Text("The radio is on the air (another client)", color = MaterialTheme.colorScheme.error)
+            state.lanControlClient?.let { Text("Paused: $it has the radio", color = MaterialTheme.colorScheme.error) }
+            if (state.activeAppModes.isNotEmpty()) Text("Digital mode in use: ${state.activeAppModes.joinToString()}")
+            Text(
+                "Audio: ${audio.codec} ${if (audio.sampleRate > 0) "${audio.sampleRate} Hz" else ""} · queued ${audio.queuedMs} ms · " +
+                    "${audio.packets} packets · ${audio.dropped} dropped · ${audio.gaps} gaps",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                OutlinedButton(onClick = { radio.step(-1, "phone button") }) { Text("Step down") }
+                OutlinedButton(onClick = { radio.step(+1, "phone button") }) { Text("Step up") }
+                OutlinedButton(onClick = { app.log.add("mark", "Mark from the phone") }) { Text("Mark") }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+            Text("Control log", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
+            OutlinedButton(onClick = onShare) { Text("Share") }
+            OutlinedButton(onClick = { app.log.clear() }) { Text("Clear") }
+        }
+        val listState = rememberLazyListState()
+        LaunchedEffect(lines.size) { if (lines.isNotEmpty()) listState.scrollToItem(lines.size - 1) }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            items(lines) { line ->
+                Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
             }
         }
     }
 }
 
-@Composable
-fun StatusScreen() {
-    Column(modifier = Modifier.padding(24.dp)) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.not_connected), style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(8.dp))
-        Text("Server settings, the status view and the RF waterfall will appear here.")
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun StatusScreenPreview() {
-    MaterialTheme { StatusScreen() }
+private fun connectionText(c: Connection): String = when (c) {
+    Connection.Idle -> "Not connected"
+    is Connection.Connecting -> "Connecting to ${c.url}..."
+    is Connection.Connected -> "Connected to ${c.url}"
+    is Connection.Retrying -> "Lost (${c.reason}); retrying in ${c.inSeconds} s"
 }
