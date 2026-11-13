@@ -12,30 +12,56 @@ import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * The player Android Auto sees: the radio's receive audio presented as one
- * "track". In phase 1 it will
- *  - play decoded Opus receive audio through AudioTrack,
- *  - show frequency and mode as the title, S-meter and decoded text as the subtitle,
- *  - turn next/previous into tuning steps and pause into PTT (docs/phase1-plan.md,
- *    "Console and steering-wheel controls"),
- *  - report a fixed-length track at speed zero so the progress bar tunes.
+ * "track" (docs/phase1-plan.md, "In-car UX" and "Console and steering-wheel
+ * controls").
  *
- * This skeleton only reports a ready, not-connected state.
+ * - The track has a fixed length and its position always reports the middle,
+ *   so Android Auto shows a progress bar; a seek is a tuning request
+ *   ([Actions.onSeek]) and the position snaps back to the middle afterwards.
+ * - Repeat-all on a one-item playlist makes next and previous available, so
+ *   the steering-wheel skip keys reach the app as seeks to the next or
+ *   previous item.
+ * - Play and pause are reported to [Actions.onPlayWhenReady]. In this test
+ *   build that mutes and unmutes; nothing here can key the radio.
+ *
+ * The audio itself is played by the app's AudioPipeline, not by this class.
  */
 @OptIn(UnstableApi::class)
-class RadioPlayer(looper: Looper) : SimpleBasePlayer(looper) {
+class RadioPlayer(
+    looper: Looper,
+    private val durationMs: Long,
+    private val actions: Actions,
+) : SimpleBasePlayer(looper) {
 
-    private var title: String = "Not connected"
+    interface Actions {
+        fun onPlayWhenReady(playWhenReady: Boolean)
+        fun onSkip(steps: Int, command: String)
+        fun onSeek(positionMs: Long, command: String)
+    }
+
+    private var title = "Not connected"
     private var subtitle: String? = null
     private var playWhenReady = true
+    private val centreMs get() = durationMs / 2
 
     override fun getState(): State {
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
+            .setDisplayTitle(title)
             .setSubtitle(subtitle)
+            .setArtist(subtitle)
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .build()
         val item = MediaItem.Builder().setMediaId(MEDIA_ID).setMediaMetadata(metadata).build()
+        val itemData = MediaItemData.Builder(MEDIA_ID)
+            .setMediaItem(item)
+            .setMediaMetadata(metadata)
+            .setDurationUs(durationMs * 1000)
+            .setIsSeekable(true)
+            .setIsDynamic(false)
+            .build()
+        val centre = centreMs
         return State.Builder()
             .setAvailableCommands(
                 Player.Commands.Builder()
@@ -44,32 +70,45 @@ class RadioPlayer(looper: Looper) : SimpleBasePlayer(looper) {
                         COMMAND_GET_CURRENT_MEDIA_ITEM,
                         COMMAND_GET_METADATA,
                         COMMAND_GET_TIMELINE,
+                        COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                         COMMAND_SEEK_TO_NEXT,
+                        COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                         COMMAND_SEEK_TO_PREVIOUS,
+                        COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                        COMMAND_SEEK_BACK,
+                        COMMAND_SEEK_FORWARD,
                     )
                     .build(),
             )
-            .setPlaylist(listOf(MediaItemData.Builder(MEDIA_ID).setMediaItem(item).build()))
+            .setPlaylist(listOf(itemData))
+            .setRepeatMode(REPEAT_MODE_ALL)
+            .setContentPositionMs { centre } // never advances: the bar stays in the middle
             .setPlayWhenReady(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(STATE_READY)
             .build()
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        // Phase 1: a pause from a car key toggles PTT, subject to the checks in
-        // the plan's "PTT on a media key"; nothing may key the radio from here yet.
         this.playWhenReady = playWhenReady
+        actions.onPlayWhenReady(playWhenReady)
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        // Phase 1: next/previous tune one step; progress-bar seeks tune by the
-        // distance from the middle of the track.
-        return Futures.immediateVoidFuture()
+        val name = commandName(seekCommand)
+        when (seekCommand) {
+            COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> actions.onSkip(+1, name)
+            COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> actions.onSkip(-1, name)
+            COMMAND_SEEK_FORWARD -> actions.onSkip(+10, name)
+            COMMAND_SEEK_BACK -> actions.onSkip(-10, name)
+            else -> actions.onSeek(positionMs, name)
+        }
+        return Futures.immediateVoidFuture() // getState() reports the middle again
     }
 
     /** Updates the now-playing lines shown in the car and on the phone. */
     fun setNowPlaying(title: String, subtitle: String?) {
+        if (title == this.title && subtitle == this.subtitle) return
         this.title = title
         this.subtitle = subtitle
         invalidateState()
@@ -77,5 +116,26 @@ class RadioPlayer(looper: Looper) : SimpleBasePlayer(looper) {
 
     companion object {
         const val MEDIA_ID = "radio"
+
+        fun commandName(command: Int): String = when (command) {
+            COMMAND_PLAY_PAUSE -> "PLAY_PAUSE"
+            COMMAND_PREPARE -> "PREPARE"
+            COMMAND_STOP -> "STOP"
+            COMMAND_SEEK_TO_DEFAULT_POSITION -> "SEEK_TO_DEFAULT_POSITION"
+            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> "SEEK_IN_CURRENT_MEDIA_ITEM"
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> "SEEK_TO_PREVIOUS_MEDIA_ITEM"
+            COMMAND_SEEK_TO_PREVIOUS -> "SEEK_TO_PREVIOUS"
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> "SEEK_TO_NEXT_MEDIA_ITEM"
+            COMMAND_SEEK_TO_NEXT -> "SEEK_TO_NEXT"
+            COMMAND_SEEK_TO_MEDIA_ITEM -> "SEEK_TO_MEDIA_ITEM"
+            COMMAND_SEEK_BACK -> "SEEK_BACK"
+            COMMAND_SEEK_FORWARD -> "SEEK_FORWARD"
+            COMMAND_SET_SPEED_AND_PITCH -> "SET_SPEED_AND_PITCH"
+            COMMAND_SET_REPEAT_MODE -> "SET_REPEAT_MODE"
+            COMMAND_SET_SHUFFLE_MODE -> "SET_SHUFFLE_MODE"
+            COMMAND_SET_MEDIA_ITEM -> "SET_MEDIA_ITEM"
+            COMMAND_CHANGE_MEDIA_ITEMS -> "CHANGE_MEDIA_ITEMS"
+            else -> "command $command"
+        }
     }
 }
