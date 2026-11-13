@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain ws:// is allowed: PiRO over a VPN is the documented setup
+  (docs/protocol-spec.md, "Transport").
+
+  Debug builds (the test builds) also trust certificate authorities the user
+  installed on the phone, so a PiRO using a private certificate (mkcert, or
+  self-signed) works once its CA certificate is installed in Android's
+  settings. Release builds trust only the system authorities; phase 1 adds
+  certificate pinning for private certificates.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

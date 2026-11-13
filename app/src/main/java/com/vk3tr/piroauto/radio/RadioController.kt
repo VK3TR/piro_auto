@@ -134,6 +134,7 @@ class RadioController(
         attempts++
         _connection.value = Connection.Retrying(reason, delaySeconds)
         log.add("link", "Lost: $reason; retrying in $delaySeconds s")
+        ConnectionHints.forFailure(reason, url)?.let { log.add("hint", it) }
         reconnectJob = scope.launch {
             delay(delaySeconds * 1000L)
             open()
