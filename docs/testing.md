@@ -17,6 +17,25 @@ The first test build is **receive only**: it plays PiRO's receive audio in Andro
    - by copying the file to the phone and opening it (allow installs from that app when asked).
 3. Open **PiRO Auto**, allow notifications, enter PiRO's address (for example `ws://192.168.1.20:8080/`) and tap **Connect**. The status should show the frequency and mode, and receive audio should play on the phone.
 
+## If PiRO uses HTTPS
+
+PiRO serves HTTPS when it has a certificate (`TLS_CERT_PATH` and `TLS_KEY_PATH` in its settings), which is usual because browsers only allow the microphone over HTTPS. Then:
+
+- Use a `wss://` address, for example `wss://piro.<your-tailnet>.ts.net:8080/`. A `ws://` address is dropped straight away; the log shows "unexpected end of stream" and a hint.
+- The phone must trust PiRO's certificate. If it doesn't, the log shows "Trust anchor for certification path not found". Fix it one of two ways.
+
+**Give PiRO a Tailscale certificate (recommended).** Every device then trusts it, browsers included, with no warnings and nothing installed on the phone.
+
+1. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS Certificates.
+2. On the Pi, in a folder PiRO can read, run `sudo tailscale cert <pi-name>.<your-tailnet>.ts.net`. It writes a `.crt` and a `.key` file.
+3. Point PiRO's `TLS_CERT_PATH` and `TLS_KEY_PATH` at those two files and restart PiRO.
+4. The certificate lasts about 90 days. Run the same command again before then (a monthly cron job works) and restart PiRO.
+
+**Or install PiRO's certificate authority on the phone.** Test builds trust certificate authorities installed by the user; release builds won't.
+
+1. Find the file: for mkcert, `rootCA.pem` in the folder `mkcert -CAROOT` prints; for a plain self-signed certificate, PiRO's certificate file itself.
+2. Copy it to the phone. In Settings, open Security (on some phones Security and privacy, More security settings, Encryption and credentials), then **Install a certificate**, **CA certificate**, and pick the file. The menu names vary by phone maker.
+
 ## Let Android Auto show the app
 
 Android Auto hides sideloaded apps until developer settings allow them:
