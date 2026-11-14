@@ -16,6 +16,7 @@ import com.vk3tr.piroauto.log.ControlLog
 import com.vk3tr.piroauto.protocol.BinaryTag
 import com.vk3tr.piroauto.protocol.Decimator
 import com.vk3tr.piroauto.protocol.ImaAdpcm
+import com.vk3tr.piroauto.protocol.MicGain
 import com.vk3tr.piroauto.protocol.tagged
 import kotlin.math.abs
 import kotlin.math.log10
@@ -43,6 +44,9 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
     private val audioManager = context.getSystemService(AudioManager::class.java)
 
     @Volatile private var running = false
+
+    /** Gain applied before sending, in dB (see MicGain). */
+    @Volatile var gainDb: Int = 0
     private var thread: Thread? = null
     private var commMode = false
 
@@ -53,6 +57,7 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
     private var sumSquares = 0.0
     private var samples = 0L
     private var device = "unknown"
+    private var clippedSamples = 0L
 
     fun hasPermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -69,7 +74,7 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
             log.add("mic", "No microphone permission")
             return false
         }
-        frames = 0; silentFrames = 0; peak = 0; sumSquares = 0.0; samples = 0; device = "unknown"
+        frames = 0; silentFrames = 0; peak = 0; sumSquares = 0.0; samples = 0; device = "unknown"; clippedSamples = 0
         var bluetooth: AudioDeviceInfo? = null
         val audioSource = when (source) {
             Source.PHONE -> MediaRecorder.AudioSource.MIC
@@ -115,7 +120,7 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
         log.add(
             "mic",
             "Stopped: $frames frames (${frames * 20 / 1000.0} s) from $device; peak ${"%.0f".format(db(peak.toDouble()))} dBFS, " +
-                "average ${"%.0f".format(rmsDb)} dBFS" +
+                "average ${"%.0f".format(rmsDb)} dBFS, gain $gainDb dB, $clippedSamples clipped samples" +
                 if (frames > 0 && silentFrames == frames) "; ALL SILENT: Android gave the app no microphone audio" else
                     if (silentFrames > 0) "; $silentFrames silent frames" else "",
         )
@@ -143,6 +148,7 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
                     device = describe(record.routedDevice)
                     log.add("mic", "Android routed the microphone to: $device")
                 }
+                clippedSamples += MicGain.apply(chunk, gainDb)
                 var chunkPeak = 0
                 for (s in chunk) {
                     val a = abs(s.toInt())

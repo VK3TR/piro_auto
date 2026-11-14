@@ -71,7 +71,7 @@ fun ScopeScreen(radio: RadioController) {
             Text(Display.title(state), color = Color.White, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             Text(state.smeterRaw?.let { Display.smeter(it) } ?: "", color = Color(0xFF7CFC9A), fontSize = 18.sp)
         }
-        Text("Swipe right for settings · parked or passenger use", color = Color.Gray, fontSize = 11.sp)
+        Text("Swipe right for settings, left for controls · parked or passenger use", color = Color.Gray, fontSize = 11.sp)
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp)) {
             Canvas(

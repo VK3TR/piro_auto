@@ -31,7 +31,25 @@ data class RadioState(
     val activeAppModes: Set<String> = emptySet(),
     /** The latest decoded text (CW, RTTY or speech-to-text), newest last. */
     val decodedText: String = "",
-)
+    /** PiRO's HamNoise receive denoiser. */
+    val hamNoise: Boolean = false,
+    /** PiRO's voice squelch: switched on, and working (a voice mode). */
+    val squelchEnabled: Boolean = false,
+    val squelchActive: Boolean = false,
+    // Radio settings PiRO doesn't broadcast; filled by polling and by our own requests.
+    val preamp: Int? = null,
+    val noiseReduction: Boolean? = null,
+    val notch: Boolean? = null,
+    /** Antenna tuner: 0 off, 1 on (2 = tuning, only as a request). */
+    val tuner: Int? = null,
+    val txPowerW: Int? = null,
+) {
+    /** PiRO's FreeDV mode is running. */
+    val freeDv: Boolean get() = "freeDvActive" in activeAppModes
+
+    /** Digital modes other than FreeDV, which a voice client must not disturb without asking. */
+    val otherAppModes: Set<String> get() = activeAppModes - "freeDvActive"
+}
 
 object RadioStateReducer {
     private const val DECODED_TEXT_MAX = 120
@@ -51,6 +69,11 @@ object RadioStateReducer {
             "app-modes" -> data?.let { state.copy(activeAppModes = activeModes(it)) } ?: state
             "cw-text", "rtty-text" -> data.str("text")?.let { state.appendText(it) } ?: state
             "stt-text" -> sttText(data)?.let { state.copy(decodedText = it.takeLast(DECODED_TEXT_MAX)) } ?: state
+            "hamnoise-enabled" -> data.bool("enabled")?.let { state.copy(hamNoise = it) } ?: state
+            "voice-squelch" -> state.copy(
+                squelchEnabled = data.bool("enabled") ?: state.squelchEnabled,
+                squelchActive = data.bool("active") ?: state.squelchActive,
+            )
             else -> state
         }
     }
@@ -71,6 +94,9 @@ object RadioStateReducer {
             appVersion = s.str("appVersion"),
             clients = s.int("clients") ?: 0,
             activeAppModes = activeModes(s),
+            hamNoise = s.bool("hamNoiseEnabled") ?: false,
+            squelchEnabled = (s["voiceSquelch"] as? JsonObject)?.bool("enabled") ?: false,
+            squelchActive = (s["voiceSquelch"] as? JsonObject)?.bool("active") ?: false,
         )
         return (s["mode"] as? JsonObject)?.let { base.withMode(it) } ?: base
     }
@@ -109,3 +135,9 @@ object RadioStateReducer {
 
 /** The `value` of a `{value: ...}` result, as a whole number, or null. */
 fun JsonElement.valueAsLong(): Long? = ((this as? JsonObject)?.get("value") as? JsonPrimitive)?.longOrNull
+
+/** A whole-number field of a result object, such as `watts`, or null. */
+fun JsonElement.longField(key: String): Long? = ((this as? JsonObject)?.get(key) as? JsonPrimitive)?.longOrNull
+
+/** A boolean field of a result object, such as `on`, or null. */
+fun JsonElement.boolField(key: String): Boolean? = ((this as? JsonObject)?.get(key) as? JsonPrimitive)?.booleanOrNull

@@ -62,4 +62,21 @@ class RadioStateTest {
         assertEquals(s, s.on("""{"type":"ft8-decodes","data":{"decodes":[]}}"""))
         assertEquals(s, s.on("""{"type":"frequency","data":{"value":"not a number"}}"""))
     }
+
+    @Test
+    fun `HamNoise, squelch and FreeDV are tracked`() {
+        var s = RadioState().on("""{"type":"connected","data":{"hamNoiseEnabled":true,"voiceSquelch":{"enabled":true,"active":false},"freeDvActive":true,"ft8Active":false}}""")
+        assertEquals(true, s.hamNoise)
+        assertEquals(true, s.squelchEnabled)
+        assertEquals(false, s.squelchActive)
+        assertEquals(true, s.freeDv)
+        assertEquals(emptySet<String>(), s.otherAppModes)
+        s = s.on("""{"type":"hamnoise-enabled","data":{"enabled":false}}""")
+            .on("""{"type":"voice-squelch","data":{"enabled":true,"active":true}}""")
+            .on("""{"type":"app-modes","data":{"freeDvActive":false,"sstvActive":true}}""")
+        assertEquals(false, s.hamNoise)
+        assertEquals(true, s.squelchActive)
+        assertEquals(false, s.freeDv)
+        assertEquals(setOf("sstvActive"), s.otherAppModes)
+    }
 }

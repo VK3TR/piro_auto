@@ -99,6 +99,16 @@ Tap **Mark** (in the car's player, or on the phone) before each test, so the log
 
 Connect, then swipe left on the first page. The waterfall fills the screen; swipe right to go back. It needs PiRO's scope turned on (`CIV_SCOPE_ENABLED=true`). Tap a signal to tune to it; **Span −** and **Span +** set the radio's scope width (this changes it for every PiRO client). The screen stays on while the waterfall is showing. Use it parked or as a passenger.
 
+## The controls page
+
+Swipe left past the waterfall for buttons in three parts:
+
+- **Band:** 160 m to 6 m. Each band returns to the last frequency and mode used there, or to a voice frequency the first time.
+- **Mode:** LSB, USB, AM, FM (voice, DATA off) and FreeDV (PiRO's FreeDV mode; choosing another mode turns it off). PTT works in FreeDV.
+- **Functions:** Pre-amp (off, 1, 2), the radio's NR, PiRO's HamNoise and voice squelch, Notch, Filter (1, 2, 3), **Tune** (starts the antenna tuner; it transmits a carrier, so it needs PTT set up and asks first), **Mic gain** (the app's microphone level, -12 to +12 dB; PiRO can't set the radio's mic gain) and **TX power** (5 to 100 W).
+
+Filled buttons are on. If another user's digital mode is running in PiRO (SSTV, FT8...), band and mode buttons ask before changing anything. Settings changes are refused while the radio is transmitting. Pre-amp, NR, Notch, tuner and TX power are read from the radio in turn every 2 s, so a change on the radio's front panel shows within about 10 s.
+
 ## Car artwork (experiment)
 
 On the phone's first page, **Car artwork** can show a spectrum snapshot as the album art in Android Auto: frequency and mode, the spectrum trace with the dial marker, and the last few seconds of waterfall. It is off by default and needs PiRO's scope on. Try it parked.
