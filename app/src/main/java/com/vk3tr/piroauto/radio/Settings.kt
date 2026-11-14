@@ -43,7 +43,23 @@ class Settings(context: Context) {
         get() = prefs.getInt(KEY_ARTWORK_INTERVAL, 0)
         set(value) = prefs.edit().putInt(KEY_ARTWORK_INTERVAL, value).apply()
 
+    /** The app's microphone gain, in dB (PiRO has no request for the radio's mic gain). */
+    var micGainDb: Int
+        get() = prefs.getInt(KEY_MIC_GAIN, 0)
+        set(value) = prefs.edit().putInt(KEY_MIC_GAIN, value).apply()
+
+    /** The last frequency and mode used on a band, or null. */
+    fun bandMemory(band: String): Pair<Long, String>? {
+        val v = prefs.getString("band_$band", null) ?: return null
+        val hz = v.substringBefore(':').toLongOrNull() ?: return null
+        return hz to v.substringAfter(':')
+    }
+
+    fun saveBandMemory(band: String, hz: Long, mode: String) =
+        prefs.edit().putString("band_$band", "$hz:$mode").apply()
+
     private companion object {
+        const val KEY_MIC_GAIN = "mic_gain_db"
         const val KEY_ARTWORK_INTERVAL = "artwork_interval_s"
         const val KEY_PTT_ENABLED = "ptt_enabled"
         const val KEY_CALLSIGN = "callsign"

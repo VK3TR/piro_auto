@@ -70,7 +70,7 @@ object PttRules {
         !micPermission -> "no microphone permission"
         state.lanControlClient != null -> "${state.lanControlClient} has the radio over the LAN"
         state.transmitting -> "the radio is already transmitting (another client)"
-        state.activeAppModes.isNotEmpty() -> "a digital mode is in use (${state.activeAppModes.joinToString()})"
+        state.otherAppModes.isNotEmpty() -> "a digital mode is in use (${state.otherAppModes.joinToString()})"
         "adpcm" !in state.audioCodecs -> "PiRO doesn't accept compressed microphone audio"
         else -> null
     }

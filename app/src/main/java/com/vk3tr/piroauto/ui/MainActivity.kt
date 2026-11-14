@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,19 +116,23 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Two pages: settings and status first; swipe left for the full-screen RF
- * waterfall, and right to come back. The waterfall page is there only while
- * connected.
+ * Three pages: settings and status; swipe left for the full-screen RF
+ * waterfall, and left again for the control buttons. Right goes back. The
+ * second and third pages are there only while connected.
  */
 @Composable
 private fun Pages(app: PiroAutoApp, onShare: () -> Unit, keepScreenOn: (Boolean) -> Unit) {
     val connection by app.radio.connection.collectAsState()
     val connected = connection is Connection.Connected
-    val pager = rememberPagerState(pageCount = { 2 })
+    val pager = rememberPagerState(pageCount = { 3 })
     LaunchedEffect(connected) { if (!connected && pager.currentPage != 0) pager.animateScrollToPage(0) }
     LaunchedEffect(pager.currentPage) { keepScreenOn(pager.currentPage == 1) }
     HorizontalPager(state = pager, userScrollEnabled = connected, modifier = Modifier.fillMaxSize()) { page ->
-        if (page == 0) TestScreen(app, onShare) else ScopeScreen(app.radio)
+        when (page) {
+            0 -> TestScreen(app, onShare)
+            1 -> ScopeScreen(app.radio)
+            else -> ControlsScreen(app)
+        }
     }
 }
 
@@ -315,7 +320,7 @@ private fun PttSection(app: PiroAutoApp, connected: Boolean, ptt: PttState, micT
 /** Experiment: a spectrum snapshot as Android Auto's now-playing artwork. Off by default. */
 @Composable
 private fun ArtworkSection(app: PiroAutoApp) {
-    var interval by remember { mutableStateOf(app.settings.artworkIntervalS) }
+    var interval by remember { mutableIntStateOf(app.settings.artworkIntervalS) }
     Text("Car artwork (experiment)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
     Text(
         "Shows a spectrum snapshot as the album art in Android Auto, refreshed at the interval chosen. " +

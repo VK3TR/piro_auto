@@ -68,6 +68,7 @@ class PttRulesTest {
         assertTrue(refusal(ready.copy(transmitting = true))!!.contains("already transmitting"))
         assertTrue(refusal(ready.copy(lanControlClient = "wfview"))!!.contains("wfview"))
         assertTrue(refusal(ready.copy(activeAppModes = setOf("ft8Active")))!!.contains("digital mode"))
+        assertNull(refusal(ready.copy(activeAppModes = setOf("freeDvActive")))) // FreeDV is a voice mode
         assertTrue(refusal(ready.copy(audioCodecs = listOf("pcm")))!!.contains("microphone audio"))
     }
 

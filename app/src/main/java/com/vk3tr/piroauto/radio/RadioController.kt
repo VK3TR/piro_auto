@@ -11,7 +11,13 @@ import com.vk3tr.piroauto.protocol.Display
 import com.vk3tr.piroauto.protocol.ProgressBarKnob
 import com.vk3tr.piroauto.protocol.RadioState
 import com.vk3tr.piroauto.protocol.RadioStateReducer
+import com.vk3tr.piroauto.protocol.Band
+import com.vk3tr.piroauto.protocol.Bands
 import com.vk3tr.piroauto.protocol.BinaryTag
+import com.vk3tr.piroauto.protocol.MicGain
+import com.vk3tr.piroauto.protocol.boolField
+import com.vk3tr.piroauto.protocol.longField
+import kotlinx.serialization.json.JsonElement
 import com.vk3tr.piroauto.protocol.PttRules
 import com.vk3tr.piroauto.protocol.ScopeLine
 import com.vk3tr.piroauto.protocol.ServerMessage
@@ -95,7 +101,7 @@ class RadioController(
     /** The RF waterfall's data, from PiRO's scope lines. */
     val spectrum = ScopeModel()
 
-    private val mic = MicCapture(context, log)
+    private val mic = MicCapture(context, log).also { it.gainDb = settings.micGainDb }
     private val tones = Tones()
     val ptt: PttController = PttController(scope, log, mic, tones, { link }) { muted -> audio.setPttMuted(muted) }
 
@@ -259,14 +265,33 @@ class RadioController(
     }
 
     private suspend fun pollMeters() {
+        var tick = 0
         while (scope.isActive) {
             val l = link ?: return
             if (!_state.value.transmitting) {
                 runCatching { l.call("getSMeter") }.getOrNull()?.valueAsLong()?.let { raw ->
                     _state.update { it.copy(smeterRaw = raw.toInt()) }
                 }
+                // Settings PiRO doesn't broadcast: one every 2 s, in turn (docs/protocol-spec.md, "Requests").
+                if (tick % 4 == 0) pollSetting(l, (tick / 4) % 5)
             }
+            tick++
             delay(500)
+        }
+    }
+
+    private suspend fun pollSetting(l: PiroLink, which: Int) {
+        val r = runCatching {
+            l.call(listOf("getPreamp", "getNoiseReduction", "getNotch", "getTuner", "getTxPower")[which])
+        }.getOrNull() ?: return
+        _state.update {
+            when (which) {
+                0 -> it.copy(preamp = r.valueAsLong()?.toInt())
+                1 -> it.copy(noiseReduction = r.boolField("on"))
+                2 -> it.copy(notch = r.boolField("on"))
+                3 -> it.copy(tuner = r.valueAsLong()?.toInt())
+                else -> it.copy(txPowerW = r.longField("watts")?.toInt())
+            }
         }
     }
 
@@ -380,6 +405,156 @@ class RadioController(
         }
     }
 
+    // ---- The controls page: band, mode and functions ----
+
+    /** Goes to [band]: the last frequency and mode used there, or the band's default. */
+    fun selectBand(band: Band) {
+        val s = _state.value
+        val l = link ?: return
+        if (s.transmitting) {
+            log.add("control", "Band ${band.name}: refused while transmitting")
+            return
+        }
+        // Remember where we were on the band we're leaving.
+        val f = s.frequencyHz
+        val m = s.mode
+        val here = Bands.of(f)
+        if (here != null && f != null && m != null) settings.saveBandMemory(here.name, f, m)
+        val (hz, mode) = settings.bandMemory(band.name) ?: (band.defaultHz to band.defaultMode)
+        scope.launch {
+            try {
+                if (!s.freeDv && mode != s.mode) {
+                    l.call("setMode", mapOf("mode" to JsonPrimitive(mode), "filter" to JsonPrimitive(s.filter ?: 1)))
+                    _state.update { it.copy(mode = mode) }
+                }
+                pendingTarget = null
+                val r = l.call("setFrequency", mapOf("value" to JsonPrimitive(hz)))
+                r.valueAsLong()?.let { f -> _state.update { it.copy(frequencyHz = f) } }
+                log.add("control", "Band ${band.name}: ${Display.frequency(hz)}" + if (s.freeDv) " (FreeDV)" else " $mode")
+            } catch (e: Exception) {
+                log.add("control", "Band ${band.name} failed: ${e.message}")
+            }
+        }
+    }
+
+    /** LSB, USB, AM, FM (voice, DATA off), or "FreeDV" (PiRO's FreeDV mode). */
+    fun selectMode(mode: String) {
+        val s = _state.value
+        val l = link ?: return
+        if (s.transmitting) {
+            log.add("control", "Mode $mode: refused while transmitting")
+            return
+        }
+        scope.launch {
+            try {
+                if (mode == FREEDV) {
+                    if (!s.freeDv) setFreeDv(l, true)
+                } else {
+                    if (s.freeDv) setFreeDv(l, false)
+                    l.call("setMode", mapOf("mode" to JsonPrimitive(mode), "filter" to JsonPrimitive(s.filter ?: 1)))
+                    _state.update { it.copy(mode = mode) }
+                    if (s.dataMode == true) {
+                        l.call("setDataMode", mapOf("on" to JsonPrimitive(false)))
+                        _state.update { it.copy(dataMode = false) }
+                    }
+                }
+                log.add("control", "Mode $mode")
+            } catch (e: Exception) {
+                log.add("control", "Mode $mode failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun setFreeDv(l: PiroLink, on: Boolean) {
+        l.call("setFreeDvActive", mapOf("active" to JsonPrimitive(on)))
+        // PiRO doesn't send our own change back as an event.
+        _state.update { it.copy(activeAppModes = if (on) it.activeAppModes + "freeDvActive" else it.activeAppModes - "freeDvActive") }
+    }
+
+    fun cyclePreamp() {
+        val next = ((_state.value.preamp ?: 0) + 1) % 3
+        control("Pre-amp ${listOf("off", "1", "2")[next]}", "setPreamp", "value" to JsonPrimitive(next)) { r ->
+            _state.update { it.copy(preamp = r.valueAsLong()?.toInt() ?: next) }
+        }
+    }
+
+    fun toggleNoiseReduction() {
+        val on = _state.value.noiseReduction != true
+        control("NR ${onOff(on)}", "setNoiseReduction", "on" to JsonPrimitive(on)) { _state.update { it.copy(noiseReduction = on) } }
+    }
+
+    fun toggleNotch() {
+        val on = _state.value.notch != true
+        control("Notch ${onOff(on)}", "setNotch", "on" to JsonPrimitive(on)) { _state.update { it.copy(notch = on) } }
+    }
+
+    fun toggleHamNoise() {
+        val on = !_state.value.hamNoise
+        control("HamNoise ${onOff(on)}", "setHamnoiseEnabled", "enabled" to JsonPrimitive(on)) { _state.update { it.copy(hamNoise = on) } }
+    }
+
+    fun toggleSquelch() {
+        val on = !_state.value.squelchEnabled
+        control("Squelch ${onOff(on)}", "setVoiceSquelch", "enabled" to JsonPrimitive(on)) { r ->
+            _state.update { it.copy(squelchEnabled = r.boolField("enabled") ?: on, squelchActive = r.boolField("active") ?: it.squelchActive) }
+        }
+    }
+
+    fun cycleFilter() {
+        val next = (_state.value.filter ?: 1) % 3 + 1
+        control("Filter $next", "setFilter", "value" to JsonPrimitive(next)) { _state.update { it.copy(filter = next) } }
+    }
+
+    fun setTxPower(watts: Int) {
+        control("TX power $watts W", "setTxPower", "watts" to JsonPrimitive(watts)) { r ->
+            _state.update { it.copy(txPowerW = r.longField("watts")?.toInt() ?: watts) }
+        }
+    }
+
+    /** Starts the antenna tuner. It transmits a carrier, so the PTT rules apply. */
+    fun startTune() {
+        val refusal = PttRules.refusal(
+            state = _state.value,
+            connected = _connection.value is Connection.Connected,
+            pttEnabled = settings.pttEnabled,
+            callsign = settings.callsign,
+            acknowledged = settings.pttAcknowledged,
+            micPermission = true, // the tuner doesn't use the microphone
+        )
+        if (refusal != null || ptt.keyed) {
+            log.add("control", "Tune: refused, ${refusal ?: "PTT is keyed"}")
+            tones.refused()
+            return
+        }
+        control("Tune (the tuner transmits a carrier)", "setTuner", "value" to JsonPrimitive(2)) { _state.update { it.copy(tuner = 1) } }
+    }
+
+    fun setMicGain(db: Int) {
+        val g = db.coerceIn(MicGain.MIN_DB, MicGain.MAX_DB)
+        settings.micGainDb = g
+        mic.gainDb = g
+        log.add("mic", "Mic gain ${if (g > 0) "+" else ""}$g dB")
+    }
+
+    /** Sends one setting request; refused locally while transmitting (PiRO would refuse it too). */
+    private fun control(label: String, type: String, param: Pair<String, JsonElement>, onOk: (JsonElement) -> Unit) {
+        val l = link ?: return
+        if (_state.value.transmitting) {
+            log.add("control", "$label: refused while transmitting")
+            return
+        }
+        scope.launch {
+            try {
+                onOk(l.call(type, mapOf(param)))
+                log.add("control", label)
+            } catch (e: Exception) {
+                log.add("control", "$label failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun onOff(on: Boolean) = if (on) "on" else "off"
+
     /** Cycles the knob's tune rate: Fine, Normal, Fast. */
     fun cycleTuneRate(source: String) {
         val next = _tuneRate.value.next()
@@ -431,7 +606,10 @@ class RadioController(
         }
     }
 
-    private companion object {
-        const val MIN_TUNE_INTERVAL_MS = 100L
+    companion object {
+        private const val MIN_TUNE_INTERVAL_MS = 100L
+
+        /** The mode button that turns on PiRO's FreeDV mode. */
+        const val FREEDV = "FreeDV"
     }
 }
