@@ -103,7 +103,7 @@ Connect, then swipe left on the first page. The waterfall fills the screen; swip
 
 Swipe left past the waterfall for buttons in three parts:
 
-- **Band:** 160 m to 6 m. Each band returns to the last frequency and mode used there, or to a voice frequency the first time.
+- **Band:** 160 m to 6 m, without 60 m (not an amateur band in Australia). Each band returns to the last frequency and mode used there, or to a voice frequency the first time.
 - **Mode:** LSB, USB, AM, FM (voice, DATA off) and FreeDV (PiRO's FreeDV mode; choosing another mode turns it off). PTT works in FreeDV.
 - **Functions:** Pre-amp (off, 1, 2), the radio's NR, PiRO's HamNoise and voice squelch, Notch, Filter (1, 2, 3), **Tune** (starts the antenna tuner; it transmits a carrier, so it needs PTT set up and asks first), **Mic gain** (the app's microphone level, -12 to +12 dB; PiRO can't set the radio's mic gain) and **TX power** (5 to 100 W).
 
