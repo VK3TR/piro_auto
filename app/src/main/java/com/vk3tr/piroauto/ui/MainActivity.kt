@@ -203,6 +203,10 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
+        ArtworkSection(app)
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(vertical = 8.dp),
@@ -306,6 +310,28 @@ private fun PttSection(app: PiroAutoApp, connected: Boolean, ptt: PttState, micT
             "own for lost connections, so if the link drops mid-over the radio can stay keyed for up to 30 s more.",
         style = MaterialTheme.typography.bodySmall,
     )
+}
+
+/** Experiment: a spectrum snapshot as Android Auto's now-playing artwork. Off by default. */
+@Composable
+private fun ArtworkSection(app: PiroAutoApp) {
+    var interval by remember { mutableStateOf(app.settings.artworkIntervalS) }
+    Text("Car artwork (experiment)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "Shows a spectrum snapshot as the album art in Android Auto, refreshed at the interval chosen. " +
+            "It needs PiRO's scope on. Mind the road rules about what a driver may look at.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        listOf(0 to "Off", 2 to "2 s", 5 to "5 s", 10 to "10 s").forEach { (seconds, label) ->
+            RadioButton(selected = interval == seconds, onClick = {
+                interval = seconds
+                app.settings.artworkIntervalS = seconds
+                app.log.add("artwork", "Car artwork: ${if (seconds == 0) "off" else "every $seconds s"}")
+            })
+            Text(label, modifier = Modifier.padding(end = 8.dp))
+        }
+    }
 }
 
 private fun connectionText(c: Connection): String = when (c) {
