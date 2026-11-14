@@ -123,6 +123,8 @@ Android Auto passes the car's media keys to the app as player commands, and lets
 - Each click of the console knob on the progress bar sends one seek, at once. A click moved the bar 12 s on a 600 s track (2%).
 - Android Auto counts each seek from its own idea of the bar's position, which follows the last seek; when the app reported the middle, the bar jumped back there on the next screen update. So the app now reports the position the last seek set, and goes back to the middle only near an end.
 - No play, pause or audio focus change arrived unprompted while connecting, tuning and muting.
+- Near an end of the bar, Android Auto doesn't take the position the app reports until the knob has been still for a moment, and its seeks stick at 0 or the full length at the very end. Counting from the reported middle there turned one click into 30, so the app now measures each seek from whichever is nearer: its reported position or Android Auto's last seek. The track is 6 h long so the ends are rarely reached, and no seek tunes more than 10 clicks.
+- The Bluetooth hands-free link (a Mazda) was selected for the microphone, but Android still recorded from the phone's: the link takes about a second to come up. The app now waits for it before using the audio.
 
 **What spike S2 must answer**
 

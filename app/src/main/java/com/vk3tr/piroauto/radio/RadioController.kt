@@ -285,7 +285,9 @@ class RadioController(
         log.add(
             "seek",
             "$source: position $positionMs ms, moved ${turn.deltaMs} ms = ${turn.clicks} click(s) " +
-                "of ${knob.clickMs ?: "?"} ms" + if (turn.recentred) "; bar back to the middle" else "",
+                "of ${knob.clickMs ?: "?"} ms" +
+                (if (turn.capped) " (capped at ${ProgressBarKnob.MAX_CLICKS_PER_SEEK})" else "") +
+                (if (turn.recentred) "; bar back to the middle" else ""),
         )
         if (turn.clicks != 0) tuneBy(turn.clicks, Display.knobStepHz(_state.value, _tuneRate.value), "knob")
     }
