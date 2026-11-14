@@ -30,6 +30,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import android.view.WindowManager
+import android.app.SearchManager
+import android.provider.MediaStore
 import com.vk3tr.piroauto.ptt.MicCapture
 import com.vk3tr.piroauto.ptt.PttPhase
 import com.vk3tr.piroauto.ptt.PttState
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as PiroAutoApp
+        handleVoice(intent)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -83,6 +86,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleVoice(intent)
+    }
+
+    /** Assistant on the phone ("play QSY to 7145 on PiRO Auto") can open the app with the words. */
+    private fun handleVoice(intent: Intent?) {
+        if (intent?.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        val query = intent.getStringExtra(SearchManager.QUERY) ?: return
+        (application as PiroAutoApp).radio.voice(query, "Assistant on the phone")
     }
 
     override fun onStart() {
@@ -208,6 +223,10 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
+        VoiceSection(app)
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
         ArtworkSection(app)
 
         Spacer(Modifier.height(12.dp))
@@ -315,6 +334,29 @@ private fun PttSection(app: PiroAutoApp, connected: Boolean, ptt: PttState, micT
             "own for lost connections, so if the link drops mid-over the radio can stay keyed for up to 30 s more.",
         style = MaterialTheme.typography.bodySmall,
     )
+}
+
+/** Type a voice command to try the same parser Assistant's words go through. */
+@Composable
+private fun VoiceSection(app: PiroAutoApp) {
+    var text by remember { mutableStateOf("") }
+    Text("Voice commands", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "In the car: \"Hey Google, play QSY to 7145 on PiRO Auto\". Also: QSY up 5, QSY down 2, " +
+            "change to 40 meters, change to LSB. Type one here to try it.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("Command") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(onClick = { app.radio.voice(text, "typed on the phone") }, enabled = text.isNotBlank()) { Text("Try") }
+    }
 }
 
 /** Experiment: a spectrum snapshot as Android Auto's now-playing artwork. Off by default. */

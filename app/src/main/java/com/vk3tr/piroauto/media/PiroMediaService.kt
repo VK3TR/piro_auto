@@ -195,6 +195,20 @@ class PiroMediaService : MediaLibraryService() {
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
+        /**
+         * Assistant's "play X on PiRO Auto" arrives here as a media item with
+         * a search query. X is a voice command; the radio stays the one item.
+         */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> {
+            // "play PiRO Auto" has an empty query: just resume, no command.
+            mediaItems.mapNotNull { it.requestMetadata.searchQuery?.takeIf(String::isNotBlank) }.forEach { app.radio.voice(it, "Assistant via ${who(controller)}") }
+            return Futures.immediateFuture(mutableListOf(MediaItem.Builder().setMediaId(RadioPlayer.MEDIA_ID).build()))
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,

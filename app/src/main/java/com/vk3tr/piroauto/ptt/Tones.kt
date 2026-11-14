@@ -14,6 +14,7 @@ class Tones {
     fun unkey() = play(ToneGenerator.TONE_PROP_ACK, 200)
     fun warning() = play(ToneGenerator.TONE_PROP_BEEP2, 300)
     fun refused() = play(ToneGenerator.TONE_PROP_NACK, 300)
+    fun accepted() = play(ToneGenerator.TONE_PROP_PROMPT, 150)
     fun alarm() = play(ToneGenerator.TONE_SUP_ERROR, 1_500)
 
     private fun play(tone: Int, ms: Int) {

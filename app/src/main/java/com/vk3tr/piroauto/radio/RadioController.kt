@@ -15,6 +15,8 @@ import com.vk3tr.piroauto.protocol.Band
 import com.vk3tr.piroauto.protocol.Bands
 import com.vk3tr.piroauto.protocol.BinaryTag
 import com.vk3tr.piroauto.protocol.MicGain
+import com.vk3tr.piroauto.protocol.VoiceCommand
+import com.vk3tr.piroauto.protocol.VoiceCommands
 import com.vk3tr.piroauto.protocol.boolField
 import com.vk3tr.piroauto.protocol.longField
 import kotlinx.serialization.json.JsonElement
@@ -554,6 +556,56 @@ class RadioController(
     }
 
     private fun onOff(on: Boolean) = if (on) "on" else "off"
+
+    // ---- Voice commands (Google Assistant: "play QSY to 7145 on PiRO Auto") ----
+
+    /**
+     * Carries out a spoken (or typed) command. Voice never keys the radio or
+     * starts the tuner; it is refused while transmitting, and band and mode
+     * changes are refused while another user's digital mode runs, because a
+     * voice command can't ask first. A tone says accepted or refused.
+     */
+    fun voice(query: String, source: String) {
+        val cmd = VoiceCommands.parse(query)
+        log.add("voice", "$source: \"$query\" -> ${cmd?.let(::describe) ?: "not understood (\"${VoiceCommands.normalise(query)}\")"}")
+        val refusal = when {
+            cmd == null -> "not understood"
+            _connection.value !is Connection.Connected -> "not connected"
+            _state.value.transmitting -> "the radio is transmitting"
+            (cmd is VoiceCommand.ChangeBand || cmd is VoiceCommand.ChangeMode) && _state.value.otherAppModes.isNotEmpty() ->
+                "a digital mode is in use (${_state.value.otherAppModes.joinToString()}); use the phone's buttons"
+            cmd is VoiceCommand.TuneBy && (pendingTarget ?: _state.value.frequencyHz) == null -> "no frequency yet"
+            else -> null
+        }
+        if (refusal != null) {
+            if (cmd != null) log.add("voice", "Refused: $refusal")
+            tones.refused()
+            return
+        }
+        when (cmd) {
+            is VoiceCommand.TuneTo -> tuneExact(cmd.hz, "voice")
+            is VoiceCommand.TuneBy -> tuneExact((pendingTarget ?: _state.value.frequencyHz!!) + cmd.deltaHz, "voice")
+            is VoiceCommand.ChangeBand -> selectBand(cmd.band)
+            is VoiceCommand.ChangeMode -> selectMode(cmd.mode)
+            null -> Unit
+        }
+        tones.accepted()
+    }
+
+    private fun describe(cmd: VoiceCommand): String = when (cmd) {
+        is VoiceCommand.TuneTo -> "tune to ${Display.frequency(cmd.hz)}"
+        is VoiceCommand.TuneBy -> "tune ${if (cmd.deltaHz > 0) "up" else "down"} ${kotlin.math.abs(cmd.deltaHz) / 1000.0} kHz"
+        is VoiceCommand.ChangeBand -> "band ${cmd.band.name}"
+        is VoiceCommand.ChangeMode -> "mode ${cmd.mode}"
+    }
+
+    /** Tunes to [hz], rounded to 10 Hz, through the fast-tuning path. */
+    private fun tuneExact(hz: Long, source: String) {
+        val target = Display.roundToStep(hz, 10)
+        log.add("tune", "$source: -> ${Display.frequency(target)}")
+        pendingTarget = target
+        tuneTargets.trySend(target)
+    }
 
     /** Cycles the knob's tune rate: Fine, Normal, Fast. */
     fun cycleTuneRate(source: String) {

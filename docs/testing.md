@@ -109,6 +109,19 @@ Swipe left past the waterfall for buttons in three parts:
 
 Filled buttons are on. If another user's digital mode is running in PiRO (SSTV, FT8...), band and mode buttons ask before changing anything. Settings changes are refused while the radio is transmitting. Pre-amp, NR, Notch, tuner and TX power are read from the radio in turn every 2 s, so a change on the radio's front panel shows within about 10 s.
 
+## Voice commands
+
+Google Assistant passes words to a media app only as **"Hey Google, play … on PiRO Auto"**:
+
+| Say | Does |
+| --- | --- |
+| "Hey Google, play QSY to 7145 on PiRO Auto" | Tunes to 7.145 MHz (numbers of 1000 or more are kHz; smaller ones MHz: "QSY to 14.2") |
+| "… play QSY up 5 on PiRO Auto" / "QSY down 2" | Tunes 5 kHz up / 2 kHz down (kHz unless you say hertz or megahertz) |
+| "… play change to 40 meters on PiRO Auto" | The 40 m band button |
+| "… play change to LSB on PiRO Auto" | The LSB mode button (also USB, AM, FM, FreeDV) |
+
+A short tone means accepted, the low tone refused. Voice never keys the radio or starts the tuner; it is refused while transmitting, and band and mode changes are refused while another user's digital mode runs. Every command is logged with the exact words Assistant sent, e.g. `[voice] Assistant via com.google.android.projection.gearhead: "QSY to 7145" -> tune to 7.145.000`. On the phone's first page, **Voice commands** lets you type a phrase to try it.
+
 ## Car artwork (experiment)
 
 On the phone's first page, **Car artwork** can show a spectrum snapshot as the album art in Android Auto: frequency and mode, the spectrum trace with the dial marker, and the last few seconds of waterfall. It is off by default and needs PiRO's scope on. Try it parked.
