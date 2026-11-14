@@ -2,7 +2,6 @@ package com.vk3tr.piroauto.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -26,14 +26,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vk3tr.piroauto.PiroAutoApp
 import com.vk3tr.piroauto.protocol.Bands
-import com.vk3tr.piroauto.protocol.Display
 import com.vk3tr.piroauto.protocol.MicGain
 import com.vk3tr.piroauto.protocol.RadioState
 import com.vk3tr.piroauto.radio.RadioController
@@ -45,8 +45,9 @@ private val VOICE_MODES = listOf("LSB", "USB", "AM", "FM", RadioController.FREED
 private class Pending(val title: String, val text: String, val action: () -> Unit)
 
 /**
- * The third page: buttons for basic functions, in thirds (bands, modes,
- * functions). Swipe right to go back to the RF waterfall.
+ * The third page: buttons for basic functions, in thirds: bands, modes and
+ * functions. Side by side in landscape (the layout it is made for),
+ * stacked in portrait.
  */
 @Composable
 fun ControlsScreen(app: PiroAutoApp) {
@@ -66,19 +67,11 @@ fun ControlsScreen(app: PiroAutoApp) {
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Display.title(state), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            Text(state.smeterRaw?.let { Display.smeter(it) } ?: "", style = MaterialTheme.typography.titleMedium)
-        }
-        Text(
-            if (busy) "Transmitting: changes wait until receive" else "Swipe right for the waterfall",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-        Section("Band") {
-            Grid(Bands.ALL, columns = 4) { band ->
+    val bands: @Composable (Modifier) -> Unit = { m ->
+        Section("Band", m) {
+            Grid(Bands.ALL, columns = if (landscape) 2 else 4) { band ->
                 Toggle(
                     label = band.name,
                     selected = Bands.of(state.frequencyHz) == band,
@@ -86,9 +79,10 @@ fun ControlsScreen(app: PiroAutoApp) {
                 ) { guarded("Change band") { radio.selectBand(band) } }
             }
         }
-        HorizontalDivider()
-        Section("Mode") {
-            Grid(VOICE_MODES, columns = 3) { mode ->
+    }
+    val modes: @Composable (Modifier) -> Unit = { m ->
+        Section("Mode", m) {
+            Grid(VOICE_MODES, columns = if (landscape) 1 else 3) { mode ->
                 Toggle(
                     label = mode,
                     selected = modeSelected(state, mode),
@@ -96,10 +90,11 @@ fun ControlsScreen(app: PiroAutoApp) {
                 ) { guarded("Change mode") { radio.selectMode(mode) } }
             }
         }
-        HorizontalDivider()
-        Section("Functions") {
-            val functions = listOf("preamp", "nr", "hamnoise", "squelch", "notch", "filter", "tune", "mic", "power")
-            Grid(functions, columns = 3) { f ->
+    }
+    val functions: @Composable (Modifier) -> Unit = { m ->
+        Section("Functions", m) {
+            val items = listOf("preamp", "nr", "hamnoise", "squelch", "notch", "filter", "tune", "mic", "power")
+            Grid(items, columns = if (landscape) 2 else 3) { f ->
                 when (f) {
                     "preamp" -> Toggle("Pre-amp\n${listOf("Off", "1", "2").getOrElse(state.preamp ?: 0) { "?" }}", (state.preamp ?: 0) > 0, !busy) { radio.cyclePreamp() }
                     "nr" -> Toggle("NR", state.noiseReduction == true, !busy) { radio.toggleNoiseReduction() }
@@ -117,6 +112,33 @@ fun ControlsScreen(app: PiroAutoApp) {
                     else -> Toggle("TX power\n${state.txPowerW?.let { "$it W" } ?: "?"}", false, !busy) { slider = "power" }
                 }
             }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+        if (busy) {
+            Text(
+                "Transmitting: settings can't change until the radio is back on receive",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (landscape) {
+            // Band, mode and functions side by side, a third each.
+            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                bands(Modifier.weight(1f).fillMaxHeight())
+                VerticalDivider()
+                modes(Modifier.weight(1f).fillMaxHeight())
+                VerticalDivider()
+                functions(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            // Stacked, a third of the height each.
+            bands(Modifier.weight(1f).fillMaxWidth())
+            HorizontalDivider()
+            modes(Modifier.weight(1f).fillMaxWidth())
+            HorizontalDivider()
+            functions(Modifier.weight(1f).fillMaxWidth())
         }
     }
 
@@ -158,8 +180,8 @@ private fun modeSelected(state: RadioState, mode: String): Boolean =
 private fun signed(v: Int) = if (v > 0) "+$v" else "$v"
 
 @Composable
-private fun ColumnScope.Section(title: String, content: @Composable () -> Unit) {
-    Column(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp)) {
+private fun Section(title: String, modifier: Modifier, content: @Composable () -> Unit) {
+    Column(modifier = modifier.padding(vertical = 6.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.padding(top = 4.dp))
         content()

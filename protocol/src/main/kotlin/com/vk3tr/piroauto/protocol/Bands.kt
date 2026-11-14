@@ -2,7 +2,8 @@ package com.vk3tr.piroauto.protocol
 
 /**
  * The amateur bands the band buttons offer: 160 m to 6 m, which every
- * supported Icom covers. Edges are Australian (Region 3) allocations; a
+ * supported Icom covers, except 60 m, which isn't an amateur band in
+ * Australia. Edges are Australian (Region 3) allocations; a
  * band's default is a voice frequency used the first time it is chosen,
  * after which the app remembers the last frequency and mode used there.
  */
@@ -20,7 +21,6 @@ object Bands {
     val ALL: List<Band> = listOf(
         Band("160 m", 1_800_000, 1_875_000, 1_843_000, "LSB"),
         Band("80 m", 3_500_000, 3_800_000, 3_650_000, "LSB"),
-        Band("60 m", 5_351_500, 5_366_500, 5_360_000, "USB"),
         Band("40 m", 7_000_000, 7_300_000, 7_150_000, "LSB"),
         Band("30 m", 10_100_000, 10_150_000, 10_136_000, "USB"),
         Band("20 m", 14_000_000, 14_350_000, 14_200_000, "USB"),

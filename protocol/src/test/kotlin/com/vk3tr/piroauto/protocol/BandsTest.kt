@@ -13,6 +13,7 @@ class BandsTest {
         assertEquals("6 m", Bands.of(50_150_000)?.name)
         assertNull(Bands.of(6_967_500)) // below 40 m, where the runaway knob went
         assertNull(Bands.of(null))
+        assertNull(Bands.of(5_360_000)) // 60 m isn't an amateur band in Australia
     }
 
     @Test
