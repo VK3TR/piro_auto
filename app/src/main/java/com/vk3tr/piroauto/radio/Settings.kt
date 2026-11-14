@@ -35,7 +35,16 @@ class Settings(context: Context) {
         get() = runCatching { MicCapture.Source.valueOf(prefs.getString(KEY_MIC_SOURCE, "") ?: "") }.getOrDefault(MicCapture.Source.PHONE)
         set(value) = prefs.edit().putString(KEY_MIC_SOURCE, value.name).apply()
 
+    /**
+     * Experiment: refresh Android Auto's artwork with a spectrum snapshot
+     * every this many seconds; 0 is off (the default).
+     */
+    var artworkIntervalS: Int
+        get() = prefs.getInt(KEY_ARTWORK_INTERVAL, 0)
+        set(value) = prefs.edit().putInt(KEY_ARTWORK_INTERVAL, value).apply()
+
     private companion object {
+        const val KEY_ARTWORK_INTERVAL = "artwork_interval_s"
         const val KEY_PTT_ENABLED = "ptt_enabled"
         const val KEY_CALLSIGN = "callsign"
         const val KEY_PTT_ACK = "ptt_acknowledged"

@@ -46,6 +46,7 @@ class RadioPlayer(
 
     private var title = "Not connected"
     private var subtitle: String? = null
+    private var artwork: ByteArray? = null
     private var playWhenReady = true
 
     override fun getState(): State {
@@ -54,6 +55,7 @@ class RadioPlayer(
             .setDisplayTitle(title)
             .setSubtitle(subtitle)
             .setArtist(subtitle)
+            .apply { artwork?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .build()
@@ -113,6 +115,13 @@ class RadioPlayer(
         if (title == this.title && subtitle == this.subtitle) return
         this.title = title
         this.subtitle = subtitle
+        invalidateState()
+    }
+
+    /** Replaces the now-playing artwork (a spectrum snapshot), or clears it with null. */
+    fun setArtwork(jpeg: ByteArray?) {
+        if (jpeg == null && artwork == null) return
+        artwork = jpeg
         invalidateState()
     }
 

@@ -25,6 +25,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import android.os.SystemClock
+import com.vk3tr.piroauto.scope.ArtworkRenderer
 
 /**
  * The one service behind both screens (docs/phase1-plan.md, "Architecture").
@@ -63,7 +67,43 @@ class PiroMediaService : MediaLibraryService() {
             combine(radio.state, radio.connection, radio.ptt.state) { s, c, _ -> nowPlaying(s, c) }
                 .collect { (title, subtitle) -> player.setNowPlaying(title, subtitle) }
         }
+        scope.launch { artworkLoop(player) }
         app.log.add("service", "Media service created")
+    }
+
+    /**
+     * Experiment: refreshes the now-playing artwork with a spectrum snapshot
+     * every [com.vk3tr.piroauto.radio.Settings.artworkIntervalS] seconds
+     * while connected and the scope has data; clears it otherwise. Each
+     * update is logged, so it can be matched with what the car showed.
+     */
+    private suspend fun artworkLoop(player: RadioPlayer) {
+        val radio = app.radio
+        val renderer = ArtworkRenderer()
+        var last = 0L
+        var count = 0
+        var showing = false
+        while (true) {
+            delay(250)
+            val interval = app.settings.artworkIntervalS
+            val active = interval > 0 && radio.connection.value is Connection.Connected && radio.spectrum.latest != null
+            if (!active) {
+                if (showing) {
+                    player.setArtwork(null)
+                    showing = false
+                    app.log.add("artwork", "Car artwork cleared")
+                }
+                continue
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (now - last < interval * 1000L) continue
+            last = now
+            val jpeg = withContext(Dispatchers.Default) { renderer.render(radio.spectrum, radio.state.value) } ?: continue
+            player.setArtwork(jpeg)
+            showing = true
+            count++
+            app.log.add("artwork", "Car artwork #$count: ${jpeg.size / 1024} kB, drawn in ${SystemClock.elapsedRealtime() - now} ms (every $interval s)")
+        }
     }
 
     /** The player's custom buttons: the knob's tune rate (its label shows the rate) and Mark. */

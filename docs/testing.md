@@ -99,6 +99,16 @@ Tap **Mark** (in the car's player, or on the phone) before each test, so the log
 
 Connect, then swipe left on the first page. The waterfall fills the screen; swipe right to go back. It needs PiRO's scope turned on (`CIV_SCOPE_ENABLED=true`). Tap a signal to tune to it; **Span −** and **Span +** set the radio's scope width (this changes it for every PiRO client). The screen stays on while the waterfall is showing. Use it parked or as a passenger.
 
+## Car artwork (experiment)
+
+On the phone's first page, **Car artwork** can show a spectrum snapshot as the album art in Android Auto: frequency and mode, the spectrum trace with the dial marker, and the last few seconds of waterfall. It is off by default and needs PiRO's scope on. Try it parked.
+
+| Test | What to do | What to note |
+| --- | --- | --- |
+| Refresh | Set 10 s, then 5 s, then 2 s, and watch the car's now-playing screen for a minute each | Whether the image in the car changes at each `artwork` line in the log, lags, or stops changing |
+| Look | Compare the car's image with the phone's waterfall | Size and sharpness on the car screen; whether the head unit crops or blurs it |
+| Off | Set Off | `Car artwork cleared`; the car goes back to the default image |
+
 ## Send the results
 
 Tap **Share** under the control log and send it, together with:
