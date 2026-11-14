@@ -8,7 +8,7 @@ import com.vk3tr.piroauto.audio.AudioStats
 import com.vk3tr.piroauto.log.ControlLog
 import com.vk3tr.piroauto.net.PiroLink
 import com.vk3tr.piroauto.protocol.Display
-import com.vk3tr.piroauto.protocol.ProgressBarTuner
+import com.vk3tr.piroauto.protocol.ProgressBarKnob
 import com.vk3tr.piroauto.protocol.RadioState
 import com.vk3tr.piroauto.protocol.RadioStateReducer
 import com.vk3tr.piroauto.protocol.ServerMessage
@@ -66,7 +66,11 @@ class RadioController(
     private val _muted = MutableStateFlow(false)
     val muted: StateFlow<Boolean> = _muted.asStateFlow()
 
-    val progressBar = ProgressBarTuner()
+    /** The console knob on Android Auto's progress bar (docs/phase1-plan.md, "Console and steering-wheel controls"). */
+    val knob = ProgressBarKnob()
+
+    private val _tuneRate = MutableStateFlow(Display.TuneRate.NORMAL)
+    val tuneRate: StateFlow<Display.TuneRate> = _tuneRate.asStateFlow()
 
     // Focus changes are logged by the pipeline; a receive-only build needs no other action.
     private val audio = AudioPipeline(context, log) { }
@@ -222,6 +226,32 @@ class RadioController(
 
     /** Tunes by [steps] wheel steps (next/previous, or the phone's buttons). */
     fun step(steps: Int, source: String) {
+        val step = Display.wheelStepHz(_state.value)
+        tuneBy(steps, step, source)
+    }
+
+    /**
+     * A progress-bar seek from the console knob or a drag: turned into knob
+     * clicks by [knob] and tuned at the current tune rate.
+     */
+    fun progressBarSeek(positionMs: Long, source: String) {
+        val turn = knob.onSeek(positionMs)
+        log.add(
+            "seek",
+            "$source: position $positionMs ms, moved ${turn.deltaMs} ms = ${turn.clicks} click(s) " +
+                "of ${knob.clickMs ?: "?"} ms" + if (turn.recentred) "; bar back to the middle" else "",
+        )
+        if (turn.clicks != 0) tuneBy(turn.clicks, Display.knobStepHz(_state.value, _tuneRate.value), "knob")
+    }
+
+    /** Cycles the knob's tune rate: Fine, Normal, Fast. */
+    fun cycleTuneRate(source: String) {
+        val next = _tuneRate.value.next()
+        _tuneRate.value = next
+        log.add("tune", "$source: tune rate ${next.label} (${Display.knobStepHz(_state.value, next)} Hz a click)")
+    }
+
+    private fun tuneBy(steps: Int, stepHz: Long, source: String) {
         val s = _state.value
         val base = pendingTarget ?: s.frequencyHz ?: run {
             log.add("tune", "$source: no frequency yet, ignored")
@@ -231,20 +261,10 @@ class RadioController(
             log.add("tune", "$source: radio is transmitting, ignored")
             return
         }
-        val step = Display.wheelStepHz(s)
-        val target = Display.roundToStep(base + steps * step, step)
-        log.add("tune", "$source: ${if (steps > 0) "+" else ""}$steps x $step Hz -> ${Display.frequency(target)}")
+        val target = Display.roundToStep(base + steps * stepHz, stepHz)
+        log.add("tune", "$source: ${if (steps > 0) "+" else ""}$steps x $stepHz Hz -> ${Display.frequency(target)}")
         pendingTarget = target
         tuneTargets.trySend(target)
-    }
-
-    /** A progress-bar seek: logged with the tuning it stands for, but not applied in this build. */
-    fun progressBarSeek(positionMs: Long, source: String) {
-        val offset = progressBar.offsetMs(positionMs)
-        val delta = progressBar.deltaHz(positionMs)
-        val base = _state.value.frequencyHz
-        val would = base?.let { Display.frequency(Display.roundToStep(it + delta, 10)) } ?: "?"
-        log.add("seek", "$source: position $positionMs ms (offset ${offset} ms) -> would tune ${if (delta >= 0) "+" else ""}$delta Hz to $would (not applied)")
     }
 
     fun setMuted(muted: Boolean, source: String) {

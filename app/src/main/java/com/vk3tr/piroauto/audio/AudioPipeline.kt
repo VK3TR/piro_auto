@@ -76,6 +76,11 @@ class AudioPipeline(
     fun start() {
         if (running) return
         running = true
+        // Counters are per connection, so the phone shows the current link's quality.
+        packets = 0
+        dropped = 0
+        gaps = 0
+        codec = "none"
         val granted = audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         log.add("audio", "Started; audio focus ${if (granted) "granted" else "not granted"}")
         focusMuted = !granted
@@ -90,7 +95,7 @@ class AudioPipeline(
         thread = null
         queue.clear()
         audioManager.abandonAudioFocusRequest(focusRequest)
-        log.add("audio", "Stopped")
+        log.add("audio", "Stopped after $packets packets, $dropped dropped, $gaps gaps")
     }
 
     /** Mute from the player (pause in the car). Frames keep arriving and are discarded. */

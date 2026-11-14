@@ -15,9 +15,10 @@ import com.google.common.util.concurrent.ListenableFuture
  * "track" (docs/phase1-plan.md, "In-car UX" and "Console and steering-wheel
  * controls").
  *
- * - The track has a fixed length and its position always reports the middle,
- *   so Android Auto shows a progress bar; a seek is a tuning request
- *   ([Actions.onSeek]) and the position snaps back to the middle afterwards.
+ * - The track has a fixed length, so Android Auto shows a progress bar. A
+ *   seek is a knob turn ([Actions.onSeek]); the reported position comes from
+ *   [positionMs], which follows the seeks (see ProgressBarKnob) and never
+ *   advances by itself.
  * - Repeat-all on a one-item playlist makes next and previous available, so
  *   the steering-wheel skip keys reach the app as seeks to the next or
  *   previous item.
@@ -30,6 +31,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class RadioPlayer(
     looper: Looper,
     private val durationMs: Long,
+    private val positionMs: () -> Long,
     private val actions: Actions,
 ) : SimpleBasePlayer(looper) {
 
@@ -42,7 +44,6 @@ class RadioPlayer(
     private var title = "Not connected"
     private var subtitle: String? = null
     private var playWhenReady = true
-    private val centreMs get() = durationMs / 2
 
     override fun getState(): State {
         val metadata = MediaMetadata.Builder()
@@ -61,7 +62,6 @@ class RadioPlayer(
             .setIsSeekable(true)
             .setIsDynamic(false)
             .build()
-        val centre = centreMs
         return State.Builder()
             .setAvailableCommands(
                 Player.Commands.Builder()
@@ -82,7 +82,7 @@ class RadioPlayer(
             )
             .setPlaylist(listOf(itemData))
             .setRepeatMode(REPEAT_MODE_ALL)
-            .setContentPositionMs { centre } // never advances: the bar stays in the middle
+            .setContentPositionMs { positionMs() } // follows the knob; never advances by itself
             .setPlayWhenReady(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(STATE_READY)
             .build()
@@ -103,7 +103,7 @@ class RadioPlayer(
             COMMAND_SEEK_BACK -> actions.onSkip(-10, name)
             else -> actions.onSeek(positionMs, name)
         }
-        return Futures.immediateVoidFuture() // getState() reports the middle again
+        return Futures.immediateVoidFuture() // getState() then reports the knob's new position
     }
 
     /** Updates the now-playing lines shown in the car and on the phone. */
