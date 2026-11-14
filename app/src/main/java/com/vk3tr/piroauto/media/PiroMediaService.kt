@@ -47,7 +47,7 @@ class PiroMediaService : MediaLibraryService() {
         super.onCreate()
         val radio = app.radio
         val player = RadioPlayer(Looper.getMainLooper(), radio.knob.durationMs, { radio.knob.positionMs }, object : RadioPlayer.Actions {
-            override fun onPlayWhenReady(playWhenReady: Boolean) = radio.setMuted(!playWhenReady, "player")
+            override fun onPlayWhenReady(playWhenReady: Boolean) = radio.onPlayPause(playWhenReady)
             override fun onSkip(steps: Int, command: String) = radio.step(steps, command)
             override fun onSeek(positionMs: Long, command: String) = radio.progressBarSeek(positionMs, command)
         })
@@ -60,7 +60,7 @@ class PiroMediaService : MediaLibraryService() {
         }
 
         scope.launch {
-            combine(radio.state, radio.connection) { s, c -> nowPlaying(s, c) }
+            combine(radio.state, radio.connection, radio.ptt.state) { s, c, _ -> nowPlaying(s, c) }
                 .collect { (title, subtitle) -> player.setNowPlaying(title, subtitle) }
         }
         app.log.add("service", "Media service created")
@@ -81,7 +81,7 @@ class PiroMediaService : MediaLibraryService() {
     )
 
     private fun nowPlaying(s: RadioState, c: Connection): Pair<String, String?> = when (c) {
-        is Connection.Connected -> {
+        is Connection.Connected -> app.radio.ptt.describe()?.let { it to Display.title(s) } ?: run {
             val meter = s.smeterRaw?.let { Display.smeter(it) }
             val flags = listOfNotNull(
                 "ON AIR (another client)".takeIf { s.transmitting },
@@ -135,6 +135,7 @@ class PiroMediaService : MediaLibraryService() {
             playerCommand: Int,
         ): Int {
             app.log.add("command", "${RadioPlayer.commandName(playerCommand)} from ${who(controller)}")
+            app.radio.lastCommandFrom = who(controller)
             return SessionResult.RESULT_SUCCESS
         }
 

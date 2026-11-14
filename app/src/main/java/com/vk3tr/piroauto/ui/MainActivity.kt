@@ -18,6 +18,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import android.view.WindowManager
+import com.vk3tr.piroauto.ptt.MicCapture
+import com.vk3tr.piroauto.ptt.PttPhase
+import com.vk3tr.piroauto.ptt.PttState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -63,7 +78,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    TestScreen(app, onShare = ::shareLog)
+                    Pages(app, onShare = ::shareLog, keepScreenOn = ::keepScreenOn)
                 }
             }
         }
@@ -83,6 +98,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    private fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun shareLog() {
         val app = application as PiroAutoApp
         val send = Intent(Intent.ACTION_SEND).apply {
@@ -91,6 +111,23 @@ class MainActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_TEXT, app.log.export())
         }
         startActivity(Intent.createChooser(send, "Share the control log"))
+    }
+}
+
+/**
+ * Two pages: settings and status first; swipe left for the full-screen RF
+ * waterfall, and right to come back. The waterfall page is there only while
+ * connected.
+ */
+@Composable
+private fun Pages(app: PiroAutoApp, onShare: () -> Unit, keepScreenOn: (Boolean) -> Unit) {
+    val connection by app.radio.connection.collectAsState()
+    val connected = connection is Connection.Connected
+    val pager = rememberPagerState(pageCount = { 2 })
+    LaunchedEffect(connected) { if (!connected && pager.currentPage != 0) pager.animateScrollToPage(0) }
+    LaunchedEffect(pager.currentPage) { keepScreenOn(pager.currentPage == 1) }
+    HorizontalPager(state = pager, userScrollEnabled = connected, modifier = Modifier.fillMaxSize()) { page ->
+        if (page == 0) TestScreen(app, onShare) else ScopeScreen(app.radio)
     }
 }
 
@@ -103,6 +140,8 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
     val muted by radio.muted.collectAsState()
     val rate by radio.tuneRate.collectAsState()
     val lines by app.log.lines.collectAsState()
+    val ptt by radio.ptt.state.collectAsState()
+    val micTesting by radio.micTesting.collectAsState()
     var url by remember { mutableStateOf(app.settings.serverUrl.ifEmpty { "ws://" }) }
 
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -110,9 +149,12 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    Column(modifier = Modifier.safeDrawingPadding().padding(16.dp)) {
+    Column(modifier = Modifier.safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
         Text("PiRO Auto test build", style = MaterialTheme.typography.titleLarge)
-        Text("Receive only. PTT is not in this build.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            if (connection is Connection.Connected) "Swipe left for the RF waterfall" else "Connect, then swipe left for the RF waterfall",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
@@ -157,6 +199,10 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
+        PttSection(app, connected = connection is Connection.Connected, ptt = ptt, micTesting = micTesting)
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(vertical = 8.dp),
@@ -167,12 +213,99 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
         }
         val listState = rememberLazyListState()
         LaunchedEffect(lines.size) { if (lines.isNotEmpty()) listState.scrollToItem(lines.size - 1) }
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().height(320.dp)) {
             items(lines) { line ->
                 Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
             }
         }
     }
+}
+
+/**
+ * PTT settings and controls. PTT stays off until the operator enters a
+ * callsign, ticks the acknowledgement and turns it on.
+ */
+@Composable
+private fun PttSection(app: PiroAutoApp, connected: Boolean, ptt: PttState, micTesting: Boolean) {
+    val radio = app.radio
+    val settings = app.settings
+    var enabled by remember { mutableStateOf(settings.pttEnabled) }
+    var callsign by remember { mutableStateOf(settings.callsign) }
+    var acknowledged by remember { mutableStateOf(settings.pttAcknowledged) }
+    var micSource by remember { mutableStateOf(settings.micSource) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        app.log.add("mic", "Microphone permission ${if (granted) "granted" else "refused"}")
+    }
+    val canEnable = callsign.isNotBlank() && acknowledged
+
+    Text("Push to talk", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    OutlinedTextField(
+        value = callsign,
+        onValueChange = {
+            callsign = it.uppercase().trim()
+            settings.callsign = callsign
+            if (callsign.isBlank() && enabled) { enabled = false; settings.pttEnabled = false }
+        },
+        label = { Text("Your callsign") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = acknowledged, onCheckedChange = {
+            acknowledged = it
+            settings.pttAcknowledged = it
+            if (!it && enabled) { enabled = false; settings.pttEnabled = false }
+        })
+        Text("I'm licensed to operate this station and responsible for what it transmits", style = MaterialTheme.typography.bodySmall)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Switch(checked = enabled, enabled = canEnable || enabled, onCheckedChange = {
+            enabled = it
+            settings.pttEnabled = it
+            app.log.add("ptt", "PTT ${if (it) "enabled" else "disabled"} on the phone")
+            if (it) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        })
+        Spacer(Modifier.width(8.dp))
+        Text("PTT on: car play/pause and the button below key the radio", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Microphone", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+    MicCapture.Source.entries.forEach { src ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = micSource == src, onClick = { micSource = src; settings.micSource = src })
+            Text(src.label.replaceFirstChar { it.uppercase() })
+        }
+    }
+    OutlinedButton(
+        onClick = {
+            if (radio.ptt.keyed) return@OutlinedButton
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            radio.micTest()
+        },
+        enabled = !micTesting && ptt.phase == PttPhase.OFF,
+    ) { Text(if (micTesting) "Testing the microphone..." else "Mic test (5 s, doesn't transmit)") }
+
+    val onAir = ptt.phase != PttPhase.OFF
+    Button(
+        onClick = { radio.pttToggle("phone PTT button") },
+        enabled = (enabled && connected) || onAir,
+        colors = if (onAir) ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)) else ButtonDefaults.buttonColors(),
+        modifier = Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp),
+    ) {
+        Text(
+            when (ptt.phase) {
+                PttPhase.OFF -> "PTT"
+                PttPhase.KEYING -> "Keying..."
+                PttPhase.ON_AIR -> "TRANSMITTING ${ptt.secondsLeft} s · tap to stop"
+                PttPhase.UNKEYING -> "Unkeying..."
+            },
+            fontSize = 18.sp,
+        )
+    }
+    Text(
+        "Tap to transmit, tap again to stop. Each over stops by itself after 30 s. Your PiRO has no PTT time limit of its " +
+            "own for lost connections, so if the link drops mid-over the radio can stay keyed for up to 30 s more.",
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 private fun connectionText(c: Connection): String = when (c) {

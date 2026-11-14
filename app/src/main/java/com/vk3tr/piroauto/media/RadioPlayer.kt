@@ -22,8 +22,10 @@ import com.google.common.util.concurrent.ListenableFuture
  * - Repeat-all on a one-item playlist makes next and previous available, so
  *   the steering-wheel skip keys reach the app as seeks to the next or
  *   previous item.
- * - Play and pause are reported to [Actions.onPlayWhenReady]. In this test
- *   build that mutes and unmutes; nothing here can key the radio.
+ * - Play and pause are reported to [Actions.onPlayWhenReady], which says
+ *   whether to take the new state: with PTT off they mute and unmute; with
+ *   PTT on, the player stays "playing" so every press arrives as a pause,
+ *   and the PTT rules decide what it does.
  *
  * The audio itself is played by the app's AudioPipeline, not by this class.
  */
@@ -36,7 +38,8 @@ class RadioPlayer(
 ) : SimpleBasePlayer(looper) {
 
     interface Actions {
-        fun onPlayWhenReady(playWhenReady: Boolean)
+        /** Returns true if the player should take the new play/pause state. */
+        fun onPlayWhenReady(playWhenReady: Boolean): Boolean
         fun onSkip(steps: Int, command: String)
         fun onSeek(positionMs: Long, command: String)
     }
@@ -89,9 +92,8 @@ class RadioPlayer(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        this.playWhenReady = playWhenReady
-        actions.onPlayWhenReady(playWhenReady)
-        return Futures.immediateVoidFuture()
+        if (actions.onPlayWhenReady(playWhenReady)) this.playWhenReady = playWhenReady
+        return Futures.immediateVoidFuture() // getState() then reports the state we kept
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
