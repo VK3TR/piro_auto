@@ -36,4 +36,15 @@ class DisplayTest {
         assertEquals(1_000L, Display.wheelStepHz(RadioState(mode = "LSB")))
         assertEquals(7_151_000L, Display.roundToStep(7_150_600, 1_000))
     }
+
+    @Test
+    fun `knob steps by mode and rate`() {
+        val usb = RadioState(mode = "USB")
+        assertEquals(100L, Display.knobStepHz(usb, Display.TuneRate.NORMAL))
+        assertEquals(10L, Display.knobStepHz(usb, Display.TuneRate.FINE))
+        assertEquals(1_000L, Display.knobStepHz(usb, Display.TuneRate.FAST))
+        assertEquals(1L, Display.knobStepHz(RadioState(mode = "CW"), Display.TuneRate.FINE))
+        assertEquals(5_000L, Display.knobStepHz(RadioState(mode = "FM"), Display.TuneRate.NORMAL))
+        assertEquals(Display.TuneRate.FINE, Display.TuneRate.FAST.next())
+    }
 }

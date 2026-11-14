@@ -32,8 +32,8 @@ import kotlinx.coroutines.launch
  * the PiRO connection itself lives in [com.vk3tr.piroauto.radio.RadioController].
  *
  * Test build: every command from every controller is logged with the
- * package that sent it (spike S2), and a "Mark" button lets the tester
- * put a note in the log from the car.
+ * package that sent it (spike S2). Custom buttons: "Rate" cycles the
+ * console knob's tune rate, and "Mark" puts a note in the log.
  */
 @OptIn(UnstableApi::class)
 class PiroMediaService : MediaLibraryService() {
@@ -46,19 +46,18 @@ class PiroMediaService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val radio = app.radio
-        val player = RadioPlayer(Looper.getMainLooper(), radio.progressBar.durationMs, object : RadioPlayer.Actions {
+        val player = RadioPlayer(Looper.getMainLooper(), radio.knob.durationMs, { radio.knob.positionMs }, object : RadioPlayer.Actions {
             override fun onPlayWhenReady(playWhenReady: Boolean) = radio.setMuted(!playWhenReady, "player")
             override fun onSkip(steps: Int, command: String) = radio.step(steps, command)
             override fun onSeek(positionMs: Long, command: String) = radio.progressBarSeek(positionMs, command)
         })
-        val markButton = CommandButton.Builder()
-            .setDisplayName(getString(R.string.mark))
-            .setIconResId(R.drawable.ic_mark)
-            .setSessionCommand(MARK)
-            .build()
         session = MediaLibrarySession.Builder(this, player, LibraryCallback())
-            .setCustomLayout(ImmutableList.of(markButton))
+            .setCustomLayout(buttons(radio.tuneRate.value))
             .build()
+
+        scope.launch {
+            radio.tuneRate.collect { rate -> session?.setCustomLayout(buttons(rate)) }
+        }
 
         scope.launch {
             combine(radio.state, radio.connection) { s, c -> nowPlaying(s, c) }
@@ -66,6 +65,20 @@ class PiroMediaService : MediaLibraryService() {
         }
         app.log.add("service", "Media service created")
     }
+
+    /** The player's custom buttons: the knob's tune rate (its label shows the rate) and Mark. */
+    private fun buttons(rate: Display.TuneRate): ImmutableList<CommandButton> = ImmutableList.of(
+        CommandButton.Builder()
+            .setDisplayName(getString(R.string.rate, rate.label))
+            .setIconResId(R.drawable.ic_rate)
+            .setSessionCommand(RATE)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName(getString(R.string.mark))
+            .setIconResId(R.drawable.ic_mark)
+            .setSessionCommand(MARK)
+            .build(),
+    )
 
     private fun nowPlaying(s: RadioState, c: Connection): Pair<String, String?> = when (c) {
         is Connection.Connected -> {
@@ -106,7 +119,7 @@ class PiroMediaService : MediaLibraryService() {
         ): MediaSession.ConnectionResult {
             app.log.add("controller", "Connected: ${who(controller)} (uid ${controller.uid})")
             return MediaSession.ConnectionResult.accept(
-                MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(MARK).build(),
+                MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(MARK).add(RATE).build(),
                 MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
             )
         }
@@ -131,9 +144,12 @@ class PiroMediaService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == MARK.customAction) {
-                marks++
-                app.log.add("mark", "Mark $marks from ${who(controller)}")
+            when (customCommand.customAction) {
+                MARK.customAction -> {
+                    marks++
+                    app.log.add("mark", "Mark $marks from ${who(controller)}")
+                }
+                RATE.customAction -> app.radio.cycleTuneRate("Rate button from ${who(controller)}")
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -160,5 +176,6 @@ class PiroMediaService : MediaLibraryService() {
 
     private companion object {
         val MARK = SessionCommand("com.vk3tr.piroauto.MARK", Bundle.EMPTY)
+        val RATE = SessionCommand("com.vk3tr.piroauto.RATE", Bundle.EMPTY)
     }
 }

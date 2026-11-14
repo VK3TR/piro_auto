@@ -101,6 +101,7 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
     val connection by radio.connection.collectAsState()
     val audio by radio.audioStats.collectAsState()
     val muted by radio.muted.collectAsState()
+    val rate by radio.tuneRate.collectAsState()
     val lines by app.log.lines.collectAsState()
     var url by remember { mutableStateOf(app.settings.serverUrl.ifEmpty { "ws://" }) }
 
@@ -141,9 +142,15 @@ private fun TestScreen(app: PiroAutoApp, onShare: () -> Unit) {
                     "${audio.packets} packets · ${audio.dropped} dropped · ${audio.gaps} gaps",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text(
+                "Knob: ${rate.label}, ${Display.knobStepHz(state, rate)} Hz a click · click size " +
+                    (radio.knob.clickMs?.let { "$it ms" } ?: "not measured yet"),
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 OutlinedButton(onClick = { radio.step(-1, "phone button") }) { Text("Step down") }
                 OutlinedButton(onClick = { radio.step(+1, "phone button") }) { Text("Step up") }
+                OutlinedButton(onClick = { radio.cycleTuneRate("phone button") }) { Text("Rate") }
                 OutlinedButton(onClick = { app.log.add("mark", "Mark from the phone") }) { Text("Mark") }
             }
         }

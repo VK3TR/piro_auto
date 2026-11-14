@@ -44,6 +44,31 @@ object Display {
         else -> 1_000
     }
 
+    /** The knob's tune rate, cycled by the player's Tune rate button. */
+    enum class TuneRate(val label: String, val factor: Double) {
+        FINE("Fine", 0.1),
+        NORMAL("Normal", 1.0),
+        FAST("Fast", 10.0),
+        ;
+
+        fun next(): TuneRate = entries[(ordinal + 1) % entries.size]
+    }
+
+    /**
+     * One click of the console knob on the progress bar, by mode and rate:
+     * at Normal, 100 Hz in SSB and AM, 10 Hz in CW and data, 5 kHz in FM
+     * (docs/phase1-plan.md, "Scale"). Never below 1 Hz.
+     */
+    fun knobStepHz(state: RadioState, rate: TuneRate): Long {
+        val base = when {
+            state.mode == null -> 100L
+            state.mode.startsWith("CW") || state.mode.startsWith("RTTY") || state.dataMode == true -> 10L
+            state.mode == "FM" || state.mode == "WFM" -> 5_000L
+            else -> 100L
+        }
+        return maxOf(1L, Math.round(base * rate.factor))
+    }
+
     /** Rounds a target frequency to a whole number of steps. */
     fun roundToStep(hz: Long, stepHz: Long): Long = Math.round(hz.toDouble() / stepHz) * stepHz
 }

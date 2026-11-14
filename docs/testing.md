@@ -1,6 +1,6 @@
 # Testing the test build
 
-The first test build is **receive only**: it plays PiRO's receive audio in Android Auto, tunes with the steering-wheel skip keys, and logs everything the car sends. It has no PTT and no microphone code, so it can't transmit. Its job is to answer spikes S2 (car controls) and S3 (audio delay) from the [phase 1 plan](phase1-plan.md#milestones).
+The test build is **receive only**: it plays PiRO's receive audio in Android Auto, tunes with the steering-wheel skip keys and with the console knob on the progress bar, and logs everything the car sends. It has no PTT and no microphone code, so it can't transmit. Its job is to answer spikes S2 (car controls) and S3 (audio delay) from the [phase 1 plan](phase1-plan.md#milestones).
 
 ## What you need
 
@@ -56,8 +56,10 @@ Tap **Mark** (in the car's player, or on the phone) before each test, so the log
 | Skip keys | Press steering-wheel next, then previous | `SEEK_TO_NEXT` or `SEEK_TO_PREVIOUS` with the sending app, then a `tune` line. The radio really tunes by one step (1 kHz in SSB, 100 Hz in CW and data, 5 kHz in FM) |
 | Long press | Hold next, then previous | Whether `SEEK_FORWARD`/`SEEK_BACK` arrive (ten steps) or nothing |
 | Play/pause | Press play/pause on the wheel, the console and the screen | `PLAY_PAUSE` with the sending app; audio mutes and unmutes. In phase 1 this becomes PTT |
-| Progress bar | Select the bar with the console knob and turn it a few clicks each way; also drag it on the touchscreen | `seek` lines: position, offset from the middle, and the tuning it would apply. It doesn't tune in this build. Note whether a line appears per click or only when you stop, and whether the bar jumps back to the middle |
-| Bar movement | Leave it alone for a minute | Whether the bar stays in the middle or creeps forward |
+| Knob tuning | Select the bar with the console knob and turn it a few clicks each way, slowly and then fast; also drag it on the touchscreen | A `seek` line per click (position, change, clicks, click size) and a `tune` line: the radio tunes one knob step per click (100 Hz in SSB and AM, 10 Hz in CW and data, 5 kHz in FM, at Normal rate) |
+| Tune rate | Tap Rate in the car, then turn the knob | The button reads Fine, Normal or Fast; the step per click changes ten-fold each way |
+| Bar ends | Keep turning one way until the bar nears an end | A `seek` line ending "bar back to the middle"; note whether the bar jumps back and whether the next click still tunes the right way |
+| Bar movement | Leave it alone for a minute | Whether the bar stays where you left it or creeps forward |
 | Custom button | Tap Mark in the car | A `mark` line from Android Auto |
 | Unprompted commands | Start the car, stop it, take a phone call, let navigation speak | Any play, pause or `focus` lines nobody asked for |
 

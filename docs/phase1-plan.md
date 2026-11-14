@@ -117,6 +117,13 @@ Android Auto passes the car's media keys to the app as player commands, and lets
 
 **Display.** Android Auto labels the bar with times, such as 2:30 of 5:00, and the app can't change them; the title line shows the real frequency. Dragging the bar on a touchscreen tunes the same way.
 
+**First car results** (one car, PiRO build 146):
+
+- Every command came from Android Auto's own app (`com.google.android.projection.gearhead`): play/pause, next and previous from both the screen and the steering wheel, and progress-bar seeks.
+- Each click of the console knob on the progress bar sends one seek, at once. A click moved the bar 12 s on a 600 s track (2%).
+- Android Auto counts each seek from its own idea of the bar's position, which follows the last seek; when the app reported the middle, the bar jumped back there on the next screen update. So the app now reports the position the last seek set, and goes back to the middle only near an end.
+- No play, pause or audio focus change arrived unprompted while connecting, tuning and muting.
+
 **What spike S2 must answer**
 
 | Question | Why it matters | If the answer is bad |

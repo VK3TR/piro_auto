@@ -7,4 +7,5 @@
     <string name="browse_recent">Recent</string>
     <string name="browse_tune">Tune</string>
     <string name="mark">Mark</string>
+    <string name="rate">Rate: %1$s</string>
 </resources>
