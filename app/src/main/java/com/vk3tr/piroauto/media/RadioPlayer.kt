@@ -82,6 +82,10 @@ class RadioPlayer(
                         COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                         COMMAND_SEEK_BACK,
                         COMMAND_SEEK_FORWARD,
+                        // Needed for Assistant's "play ... on PiRO Auto"; the request is
+                        // a voice command (see PiroMediaService), not a new playlist.
+                        COMMAND_SET_MEDIA_ITEM,
+                        COMMAND_PREPARE,
                     )
                     .build(),
             )
@@ -109,6 +113,12 @@ class RadioPlayer(
         }
         return Futures.immediateVoidFuture() // getState() then reports the knob's new position
     }
+
+    // A voice request arrives as "set these media items"; the radio stays the one item.
+    override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> =
+        Futures.immediateVoidFuture()
+
+    override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     /** Updates the now-playing lines shown in the car and on the phone. */
     fun setNowPlaying(title: String, subtitle: String?) {
