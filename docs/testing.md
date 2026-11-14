@@ -71,7 +71,7 @@ Tap **Mark** (in the car's player, or on the phone) before each test, so the log
 
 ## PTT and the microphone (spike S1)
 
-**Before transmitting:** use a frequency you may transmit on and that is clear, or a dummy load; identify with your callsign as usual. The radio's menu must take voice from USB (on the IC-7300, the MOD input for DATA OFF includes USB), as it does for PiRO's web PTT.
+**Before transmitting:** use a frequency you may transmit on and that is clear, or a dummy load; identify with your callsign as usual. Turn off any digital mode left running in PiRO's web app (SSTV, FT8, WSPR and so on): PTT is refused while one runs, and the log says which. The radio's menu must take voice from USB (on the IC-7300, the MOD input for DATA OFF includes USB), as it does for PiRO's web PTT.
 
 **Setting up** (on the phone's first page, under Push to talk):
 

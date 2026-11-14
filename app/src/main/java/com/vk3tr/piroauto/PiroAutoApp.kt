@@ -23,6 +23,6 @@ class PiroAutoApp : Application() {
         log = ControlLog(this)
         settings = Settings(this)
         radio = RadioController(this, log, settings)
-        log.add("app", "Started, version ${BuildConfig.VERSION_NAME} (test build: receive only, no PTT)")
+        log.add("app", "Started, version ${BuildConfig.VERSION_NAME} (test build)")
     }
 }

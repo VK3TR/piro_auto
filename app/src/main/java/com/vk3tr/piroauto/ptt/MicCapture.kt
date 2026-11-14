@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.vk3tr.piroauto.log.ControlLog
 import com.vk3tr.piroauto.protocol.BinaryTag
 import com.vk3tr.piroauto.protocol.Decimator
@@ -68,10 +70,11 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
             return false
         }
         frames = 0; silentFrames = 0; peak = 0; sumSquares = 0.0; samples = 0; device = "unknown"
+        var bluetooth: AudioDeviceInfo? = null
         val audioSource = when (source) {
             Source.PHONE -> MediaRecorder.AudioSource.MIC
             Source.CAR_BLUETOOTH -> {
-                routeToBluetooth()
+                bluetooth = routeToBluetooth()
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION
             }
         }
@@ -89,8 +92,13 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
             restoreRouting()
             return false
         }
+        if (bluetooth != null) record.setPreferredDevice(bluetooth)
+        record.addOnRoutingChangedListener(
+            { router -> log.add("mic", "Android changed the microphone to: ${describe(router.routedDevice)}") },
+            Handler(Looper.getMainLooper()),
+        )
         running = true
-        thread = Thread({ run(record, onFrame) }, "piro-mic").apply { start() }
+        thread = Thread({ run(record, onFrame, waitForBluetooth = source == Source.CAR_BLUETOOTH) }, "piro-mic").apply { start() }
         log.add("mic", "Recording from the ${source.label}")
         return true
     }
@@ -113,13 +121,14 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
         )
     }
 
-    private fun run(record: AudioRecord, onFrame: (ByteArray) -> Unit) {
+    private fun run(record: AudioRecord, onFrame: (ByteArray) -> Unit, waitForBluetooth: Boolean) {
         val decimator = Decimator(RATE / ImaAdpcm.SAMPLE_RATE)
         val encoder = ImaAdpcm.EncoderState()
         val chunk = ShortArray(CHUNK)
         val pending = ArrayList<Short>(ImaAdpcm.BLOCK_SAMPLES * 2)
         try {
             record.startRecording()
+            if (waitForBluetooth) awaitBluetooth(record, chunk)
             var first = true
             while (running) {
                 var read = 0
@@ -159,23 +168,47 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
         }
     }
 
-    private fun routeToBluetooth() {
+    /**
+     * The car's Bluetooth hands-free audio link takes a moment to come up
+     * after it is selected. Reads (and drops) audio until Android routes the
+     * recording to it, for up to [BLUETOOTH_WAIT_MS].
+     */
+    private fun awaitBluetooth(record: AudioRecord, chunk: ShortArray) {
+        val started = System.currentTimeMillis()
+        while (running) {
+            val elapsed = System.currentTimeMillis() - started
+            if (record.routedDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                log.add("mic", "Bluetooth hands-free microphone ready after $elapsed ms")
+                return
+            }
+            if (elapsed > BLUETOOTH_WAIT_MS) {
+                log.add("mic", "Bluetooth hands-free microphone not ready after $BLUETOOTH_WAIT_MS ms; using ${describe(record.routedDevice)}")
+                return
+            }
+            if (record.read(chunk, 0, chunk.size) <= 0) Thread.sleep(10)
+        }
+    }
+
+    /** Selects the car's hands-free link as the communication device; returns it, or null if there is none. */
+    private fun routeToBluetooth(): AudioDeviceInfo? {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         commMode = true
         if (Build.VERSION.SDK_INT >= 31) {
             val sco = audioManager.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
             if (sco == null) {
                 log.add("mic", "No Bluetooth hands-free device available; Android will use its default microphone")
-                return
+                return null
             }
             val ok = audioManager.setCommunicationDevice(sco)
             log.add("mic", "Bluetooth hands-free (${sco.productName}): ${if (ok) "selected" else "refused"}")
+            return sco
         } else {
             @Suppress("DEPRECATION")
             audioManager.startBluetoothSco()
             @Suppress("DEPRECATION")
             audioManager.isBluetoothScoOn = true
             log.add("mic", "Asked for Bluetooth hands-free (Android 10/11 method)")
+            return null
         }
     }
 
@@ -211,5 +244,6 @@ class MicCapture(private val context: Context, private val log: ControlLog) {
     private companion object {
         const val RATE = 48_000
         const val CHUNK = 960 // 20 ms at 48 kHz
+        const val BLUETOOTH_WAIT_MS = 2_000L
     }
 }
