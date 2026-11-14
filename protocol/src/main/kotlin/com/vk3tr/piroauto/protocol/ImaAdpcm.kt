@@ -59,5 +59,55 @@ object ImaAdpcm {
         return out
     }
 
+    /**
+     * Encodes one block in the same layout, for microphone audio. The step
+     * index carries over from block to block in [state] so the encoder
+     * stays adapted to the signal; each block still decodes on its own.
+     */
+    fun encodeBlock(samples: ShortArray, state: EncoderState = EncoderState()): ByteArray {
+        require(samples.isNotEmpty())
+        val out = ByteArray(4 + samples.size / 2) // 1 + 2 per byte; an even count leaves one padding nibble
+        var predictor = samples[0].toInt()
+        var index = state.index.coerceIn(0, STEPS.size - 1)
+        out[0] = predictor.toByte()
+        out[1] = (predictor shr 8).toByte()
+        out[2] = index.toByte()
+        out[3] = 0
+        for (n in 1 until samples.size) {
+            val step = STEPS[index]
+            var diff = samples[n] - predictor
+            var code = 0
+            if (diff < 0) {
+                code = 8
+                diff = -diff
+            }
+            var delta = step shr 3
+            if (diff >= step) {
+                code = code or 4
+                diff -= step
+                delta += step
+            }
+            if (diff >= step shr 1) {
+                code = code or 2
+                diff -= step shr 1
+                delta += step shr 1
+            }
+            if (diff >= step shr 2) {
+                code = code or 1
+                delta += step shr 2
+            }
+            predictor = if (code and 8 != 0) predictor - delta else predictor + delta
+            predictor = predictor.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            index = (index + INDEX_ADJUST[code and 7]).coerceIn(0, STEPS.size - 1)
+            val at = 4 + (n - 1) / 2
+            out[at] = (out[at].toInt() or if ((n - 1) % 2 == 0) code else code shl 4).toByte()
+        }
+        state.index = index
+        return out
+    }
+
+    /** Encoder state carried between blocks. */
+    class EncoderState(var index: Int = 0)
+
     private fun maxSamples(blockBytes: Int): Int = 1 + 2 * (blockBytes - 4)
 }

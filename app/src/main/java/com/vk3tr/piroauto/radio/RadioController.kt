@@ -11,7 +11,18 @@ import com.vk3tr.piroauto.protocol.Display
 import com.vk3tr.piroauto.protocol.ProgressBarKnob
 import com.vk3tr.piroauto.protocol.RadioState
 import com.vk3tr.piroauto.protocol.RadioStateReducer
+import com.vk3tr.piroauto.protocol.BinaryTag
+import com.vk3tr.piroauto.protocol.PttRules
+import com.vk3tr.piroauto.protocol.ScopeLine
 import com.vk3tr.piroauto.protocol.ServerMessage
+import com.vk3tr.piroauto.protocol.binaryTag
+import com.vk3tr.piroauto.ptt.MicCapture
+import com.vk3tr.piroauto.ptt.PttController
+import com.vk3tr.piroauto.ptt.PttPhase
+import com.vk3tr.piroauto.ptt.Tones
+import com.vk3tr.piroauto.scope.ScopeModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.vk3tr.piroauto.protocol.valueAsLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,15 +49,16 @@ sealed interface Connection {
 }
 
 /**
- * Owns the link to PiRO, the radio state, receive audio and tuning, for both
- * the car (through the media service) and the phone screen.
+ * Owns the link to PiRO, the radio state, receive audio, tuning, PTT and
+ * the RF waterfall, for both the car (through the media service) and the
+ * phone screen.
  *
- * Test build: receive only. Nothing here can key the radio: there is no PTT
- * request and no microphone code. Progress-bar seeks are logged with the
- * tuning they stand for but don't tune.
+ * PTT follows docs/phase1-plan.md, "PTT design and safety": [PttRules]
+ * decides, [PttController] carries it out. PTT is off until enabled in
+ * settings with a callsign and the acknowledgement.
  */
 class RadioController(
-    context: Context,
+    private val context: Context,
     private val log: ControlLog,
     private val settings: Settings,
 ) {
@@ -72,9 +84,27 @@ class RadioController(
     private val _tuneRate = MutableStateFlow(Display.TuneRate.NORMAL)
     val tuneRate: StateFlow<Display.TuneRate> = _tuneRate.asStateFlow()
 
-    // Focus changes are logged by the pipeline; a receive-only build needs no other action.
-    private val audio = AudioPipeline(context, log) { }
+    // Focus changes are logged by the pipeline; losing focus (a phone call, say) unkeys.
+    private val audio: AudioPipeline = AudioPipeline(context, log) { event ->
+        if (event == AudioPipeline.FocusEvent.LOST || event == AudioPipeline.FocusEvent.LOST_TRANSIENT) {
+            scope.launch { ptt.unkey("audio focus lost ($event)") }
+        }
+    }
     val audioStats: StateFlow<AudioStats> get() = audio.stats
+
+    /** The RF waterfall's data, from PiRO's scope lines. */
+    val spectrum = ScopeModel()
+
+    private val mic = MicCapture(context, log)
+    private val tones = Tones()
+    val ptt: PttController = PttController(scope, log, mic, tones, { link }) { muted -> audio.setPttMuted(muted) }
+
+    private val _micTesting = MutableStateFlow(false)
+    val micTesting: StateFlow<Boolean> = _micTesting.asStateFlow()
+
+    /** The app that sent the latest player command, set by the media service before the player acts on it. */
+    @Volatile
+    var lastCommandFrom: String? = null
 
     private var link: PiroLink? = null
     private var url: String = ""
@@ -108,9 +138,16 @@ class RadioController(
     fun disconnect() {
         settings.wantConnected = false
         reconnectJob?.cancel()
-        closeLink()
-        _connection.value = Connection.Idle
-        log.add("link", "Disconnected by the operator")
+        scope.launch {
+            if (ptt.keyed) {
+                // Release PTT properly before the connection goes.
+                ptt.unkey("disconnecting")
+                withTimeoutOrNull(3_000) { ptt.state.first { it.phase == PttPhase.OFF } }
+            }
+            closeLink()
+            _connection.value = Connection.Idle
+            log.add("link", "Disconnected by the operator")
+        }
     }
 
     private fun open() {
@@ -124,8 +161,11 @@ class RadioController(
     }
 
     private fun closeLink() {
+        if (ptt.keyed) ptt.linkLost()
+        if (_micTesting.value) mic.stop()
         sessionJob?.cancel()
         sessionJob = null
+        spectrum.clear()
         link?.close()
         link = null
         audio.stop()
@@ -158,7 +198,13 @@ class RadioController(
             scope.launch { handle(event) }
         }
 
-        override fun onBinary(frame: ByteArray) = audio.offer(frame)
+        override fun onBinary(frame: ByteArray) {
+            if (binaryTag(frame) == BinaryTag.SCOPE_LINE) {
+                ScopeLine.parse(frame)?.let(spectrum::add)
+            } else {
+                audio.offer(frame)
+            }
+        }
 
         override fun onClosed(reason: String) {
             scope.launch { failed(reason) }
@@ -242,6 +288,94 @@ class RadioController(
                 "of ${knob.clickMs ?: "?"} ms" + if (turn.recentred) "; bar back to the middle" else "",
         )
         if (turn.clicks != 0) tuneBy(turn.clicks, Display.knobStepHz(_state.value, _tuneRate.value), "knob")
+    }
+
+    /** Tunes to [hz] (a tap on the RF waterfall), rounded to the knob's Normal step for the mode. */
+    fun tuneTo(hz: Long, source: String) {
+        val s = _state.value
+        if (s.transmitting) {
+            log.add("tune", "$source: radio is transmitting, ignored")
+            return
+        }
+        val step = Display.knobStepHz(s, Display.TuneRate.NORMAL)
+        val target = Display.roundToStep(hz, step)
+        log.add("tune", "$source: -> ${Display.frequency(target)}")
+        pendingTarget = target
+        tuneTargets.trySend(target)
+    }
+
+    /** Asks the radio for a scope span (each side of centre); PiRO rounds up to the radio's presets. */
+    fun setScopeSpan(spanHz: Long) {
+        val l = link ?: return
+        scope.launch {
+            try {
+                val result = l.call("setScopeSpan", mapOf("spanHz" to JsonPrimitive(spanHz)))
+                log.add("scope", "Span set: $result")
+            } catch (e: Exception) {
+                log.add("scope", "setScopeSpan failed: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * A play or pause from the player (the car's play/pause key, its screen,
+     * or the phone). Returns true if the player should take the new state
+     * (PTT off: play/pause mutes), false to stay playing (PTT on: pause keys).
+     */
+    fun onPlayPause(playWhenReady: Boolean): Boolean {
+        val from = lastCommandFrom
+        val d = PttRules.onPlayPause(
+            pause = !playWhenReady,
+            fromPackage = from,
+            ownPackage = context.packageName,
+            pttEnabled = settings.pttEnabled,
+            keyed = ptt.keyed,
+            msSinceLastToggle = ptt.msSinceLastToggle,
+        )
+        when (d.action) {
+            PttRules.Action.KEY -> pttKey("${if (playWhenReady) "play" else "pause"} from $from")
+            PttRules.Action.UNKEY -> ptt.unkey(d.reason)
+            PttRules.Action.MUTE -> setMuted(true, "player")
+            PttRules.Action.UNMUTE -> setMuted(false, "player")
+            PttRules.Action.IGNORE -> log.add("ptt", "Ignored: ${d.reason}")
+        }
+        return d.action == PttRules.Action.MUTE || d.action == PttRules.Action.UNMUTE
+    }
+
+    /** The phone's PTT button: keys, or unkeys if keyed. */
+    fun pttToggle(source: String) {
+        if (ptt.keyed) ptt.unkey(source) else pttKey(source)
+    }
+
+    private fun pttKey(source: String) {
+        if (_micTesting.value) {
+            log.add("ptt", "$source: refused, the microphone test is running")
+            return
+        }
+        val refusal = PttRules.refusal(
+            state = _state.value,
+            connected = _connection.value is Connection.Connected,
+            pttEnabled = settings.pttEnabled,
+            callsign = settings.callsign,
+            acknowledged = settings.pttAcknowledged,
+            micPermission = mic.hasPermission(),
+        )
+        if (refusal == null && _muted.value) setMuted(false, "PTT")
+        ptt.key(source, refusal, settings.micSource)
+    }
+
+    /** Records 5 s from the chosen microphone and logs where it came from and how loud it was. Never transmits. */
+    fun micTest() {
+        if (ptt.keyed || _micTesting.value) return
+        val source = settings.micSource
+        if (!mic.start(source) { /* discarded: nothing is sent */ }) return
+        _micTesting.value = true
+        log.add("mic", "Microphone test: speak for 5 s (nothing is transmitted)")
+        scope.launch {
+            delay(5_000)
+            mic.stop()
+            _micTesting.value = false
+        }
     }
 
     /** Cycles the knob's tune rate: Fine, Normal, Fast. */

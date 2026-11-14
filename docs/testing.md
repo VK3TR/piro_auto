@@ -1,6 +1,6 @@
 # Testing the test build
 
-The test build is **receive only**: it plays PiRO's receive audio in Android Auto, tunes with the steering-wheel skip keys and with the console knob on the progress bar, and logs everything the car sends. It has no PTT and no microphone code, so it can't transmit. Its job is to answer spikes S2 (car controls) and S3 (audio delay) from the [phase 1 plan](phase1-plan.md#milestones).
+The test build plays PiRO's receive audio in Android Auto, tunes with the steering-wheel skip keys and with the console knob on the progress bar, and logs everything the car sends. **It can transmit**: PTT from the car's play/pause key or the phone, once turned on in settings. The phone also has a full-screen RF waterfall. Its job is to answer spikes S1 (car microphone), S2 (car controls) and S3 (audio delay) from the [phase 1 plan](phase1-plan.md#milestones).
 
 ## What you need
 
@@ -68,6 +68,36 @@ Tap **Mark** (in the car's player, or on the phone) before each test, so the log
 - With a known signal (a beacon, or someone keying a handheld near the antenna), compare when you hear it on the station's own speaker and in the car. A phone stopwatch is enough for a first figure.
 - Watch the phone's audio line: `queued` is the jitter buffer (200 to 500 ms by design); `gaps` and `dropped` count interruptions.
 - Each `setFrequency took N ms` line also measures the round trip to the radio, an open point in the [protocol spec](protocol-spec.md#open-points).
+
+## PTT and the microphone (spike S1)
+
+**Before transmitting:** use a frequency you may transmit on and that is clear, or a dummy load; identify with your callsign as usual. The radio's menu must take voice from USB (on the IC-7300, the MOD input for DATA OFF includes USB), as it does for PiRO's web PTT.
+
+**Setting up** (on the phone's first page, under Push to talk):
+
+1. Enter your callsign and tick the acknowledgement; then turn on **PTT** and allow the microphone.
+2. Choose the microphone: the phone's, or the car's over Bluetooth hands-free.
+3. Tap **Mic test** and speak for 5 s. Nothing is transmitted. The log shows which microphone Android used and how loud it was.
+
+**How PTT works in this build**
+
+- Tap the phone's PTT button, or press play/pause in the car (wheel, console or screen), to key; press again to unkey. Only presses from Android Auto or this app can key; pauses from anything else (Assistant, a phone call) only unkey.
+- A short tone sounds on key-up and on unkey; receive audio mutes while transmitting.
+- Each over stops by itself after 30 s, with a warning tone 10 s before. PiRO 146 has no PTT time limit for lost connections, so if the link drops mid-over the radio can stay keyed for up to 30 s more; an alarm tone sounds on the phone if that happens.
+- The app always comes back in receive after a reconnect.
+
+| Test | What to do | What the log should show |
+| --- | --- | --- |
+| Mic test, phone | Mic test with the phone microphone, phone screen on | `Android routed the microphone to: phone's built-in microphone`, and a peak level well above -60 dBFS when you speak |
+| Mic test, car | Choose the car microphone, connect the car, Mic test | Which device Android used (`Bluetooth hands-free` means the car's), and the level |
+| Mic test, screen off | As above with the phone locked and the car showing PiRO Auto | Whether the frames are `ALL SILENT`: Android may block the microphone for an app that isn't on screen |
+| Short over from the phone | PTT button, say your callsign, PTT button | `keying`, `On the air`, `Unkeyed`; the mic summary (frames, level); listen on another receiver |
+| Short over from the car | Play/pause on the wheel, speak, play/pause | The same, with `pause from com.google.android.projection.gearhead` |
+| Time limit | Key and wait | The warning tone at 20 s and `over time limit` at 30 s |
+
+## The RF waterfall
+
+Connect, then swipe left on the first page. The waterfall fills the screen; swipe right to go back. It needs PiRO's scope turned on (`CIV_SCOPE_ENABLED=true`). Tap a signal to tune to it; **Span −** and **Span +** set the radio's scope width (this changes it for every PiRO client). The screen stays on while the waterfall is showing. Use it parked or as a passenger.
 
 ## Send the results
 

@@ -61,6 +61,7 @@ class AudioPipeline(
     @Volatile private var running = false
     @Volatile private var userMuted = false
     @Volatile private var focusMuted = false
+    @Volatile private var pttMuted = false
     @Volatile private var ducked = false
     private var thread: Thread? = null
 
@@ -96,6 +97,11 @@ class AudioPipeline(
         queue.clear()
         audioManager.abandonAudioFocusRequest(focusRequest)
         log.add("audio", "Stopped after $packets packets, $dropped dropped, $gaps gaps")
+    }
+
+    /** Mute while this app transmits. */
+    fun setPttMuted(muted: Boolean) {
+        pttMuted = muted
     }
 
     /** Mute from the player (pause in the car). Frames keep arriving and are discarded. */
@@ -169,7 +175,7 @@ class AudioPipeline(
 
     private inline fun write(sampleRate: Int, block: (AudioTrack) -> Unit) {
         val t = trackFor(sampleRate)
-        t.setVolume(if (userMuted || focusMuted) 0f else if (ducked) DUCK_VOLUME else 1f)
+        t.setVolume(if (userMuted || focusMuted || pttMuted) 0f else if (ducked) DUCK_VOLUME else 1f)
         block(t)
     }
 
