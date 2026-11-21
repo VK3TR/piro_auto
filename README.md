@@ -1,6 +1,6 @@
 # PiRO Auto
 
-An Android app that brings a [PiRO](https://github.com/vk3tr/piro) remote station into the car through Android Auto: listen to the receiver, tune from the steering wheel and console, read decoded text, and key PTT from a car control. The phone's own screen adds a status view and, when parked, an RF waterfall.
+An Android app that brings a [PiRO](https://github.com/vk3tr/piro) remote station into the car through Android Auto: listen to the receiver, tune from the steering wheel and console, read decoded text, and key PTT from a car control. The phone's own screen adds a status view and RF waterfall.
 
 Status: test build with PTT and an RF waterfall on the phone. See the [phase 1 plan](docs/phase1-plan.md) and [how to test](docs/testing.md).
 
